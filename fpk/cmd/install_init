@@ -1,0 +1,11 @@
+#!/bin/bash
+### 安装前调用（文件解压之前）
+
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
+if ! command -v python3 >/dev/null 2>&1 && [ ! -x /usr/bin/python3 ]; then
+    echo "未检测到 Python 3，本应用需要系统的 python3 才能运行。" > "${TRIM_TEMP_LOGFILE:-/dev/stderr}"
+    exit 1
+fi
+
+exit 0

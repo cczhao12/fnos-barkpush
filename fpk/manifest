@@ -1,0 +1,14 @@
+appname               = barkpush
+version               = 1.0.0
+display_name          = Bark 定时推送
+desc                  = 用图形界面填写 Bark 服务器地址与设备 Key，设定推送时间、推送内容和通知类型，到点自动推送到手机。
+platform              = x86
+source                = thirdparty
+maintainer            = 楠哥
+distributor           = 楠哥
+desktop_uidir         = ui
+desktop_applaunchname = barkpush.Application
+service_port          = 8317
+ctl_stop              = true
+disable_authorization_path = true
+changelog             = 1.0.0 首个版本：图形化配置 Bark 服务器与 Key，支持每天 / 每周 / 一次性定时推送，可选四种通知类型。

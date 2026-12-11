@@ -1,0 +1,73 @@
+name: Build FPK
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ 'v*' ]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: 校验并打包
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: 拉取代码
+        uses: actions/checkout@v4
+
+      - name: 安装 Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: 语法与 JSON 校验
+        run: |
+          python -m py_compile fpk/app/server/barkpush.py
+          rm -rf fpk/app/server/__pycache__
+          python - <<'PY'
+          import json, pathlib, sys
+          bad = []
+          for p in pathlib.Path('fpk').rglob('*'):
+              if p.is_file() and (p.name in ('privilege', 'resource', 'config') or p.parent.name == 'wizard'):
+                  try:
+                      json.loads(p.read_text(encoding='utf-8'))
+                  except Exception as e:
+                      bad.append(f'{p}: {e}')
+          if bad:
+              print('\n'.join(bad)); sys.exit(1)
+          print('JSON OK')
+          PY
+
+      - name: 检查 JS 语法
+        run: node --check fpk/app/www/app.js
+
+      - name: 打包 fpk
+        run: |
+          chmod +x scripts/build.sh
+          ./scripts/build.sh
+
+      - name: 读取版本号
+        id: meta
+        run: |
+          VER=$(sed -n 's/^version[[:space:]]*=[[:space:]]*//p' fpk/manifest | head -n 1 | tr -d '[:space:]')
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+          echo "file=$(ls dist/*.fpk | head -n 1)" >> "$GITHUB_OUTPUT"
+
+      - name: 上传构建产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: barkpush-${{ steps.meta.outputs.version }}
+          path: dist/*.fpk
+          if-no-files-found: error
+
+      - name: 打 tag 时自动发布 Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.fpk
+          generate_release_notes: true
+          body: |
+            飞牛 fnOS 应用包（x86_64，未签名，本地调试用）。
+
+            安装方式：飞牛桌面 → 应用中心 → 左下角「手动安装」→ 上传本 `.fpk` 文件。

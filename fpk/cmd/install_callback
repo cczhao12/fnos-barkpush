@@ -1,0 +1,35 @@
+#!/bin/bash
+### 安装后调用：把安装向导里填写的 Bark 服务器与默认 Key 写进初始配置
+
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
+VAR_DIR="${TRIM_PKGVAR:-/var/apps/barkpush/var}"
+CONF="${VAR_DIR}/config.json"
+
+mkdir -p "${VAR_DIR}" 2>/dev/null
+chmod 700 "${VAR_DIR}" 2>/dev/null
+touch "${VAR_DIR}/app.log" 2>/dev/null
+
+SERVER="${wizard_bark_server:-}"
+KEY="${wizard_default_key:-}"
+
+# 已存在配置（例如重装）就只补齐缺省字段，不覆盖用户数据
+if [ ! -f "${CONF}" ]; then
+    if [ -z "${SERVER}" ]; then
+        SERVER="https://api.day.app"
+    fi
+    # 简单转义，避免引号破坏 JSON
+    SERVER_ESC=$(printf '%s' "${SERVER}" | sed 's/\\/\\\\/g; s/"/\\"/g')
+    KEY_ESC=$(printf '%s' "${KEY}" | sed 's/\\/\\\\/g; s/"/\\"/g')
+    cat > "${CONF}" <<EOF
+{
+  "bark_server": "${SERVER_ESC}",
+  "default_key": "${KEY_ESC}",
+  "tasks": [],
+  "history": []
+}
+EOF
+    chmod 600 "${CONF}" 2>/dev/null
+fi
+
+exit 0

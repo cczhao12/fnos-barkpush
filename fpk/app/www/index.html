@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Bark 定时推送</title>
+<link rel="icon" href="icon.png" />
+<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+<div class="wrap">
+
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo">
+        <img src="icon.png" alt="" />
+      </div>
+      <div class="brand-text">
+        <h1>Bark 定时推送</h1>
+        <p>到点自动推送到你的 iPhone</p>
+      </div>
+    </div>
+    <div class="topbar-right">
+      <span class="pill" id="statusPill"><i></i>连接中</span>
+      <span class="ver" id="version">v—</span>
+    </div>
+  </header>
+
+  <main class="grid">
+
+    <section class="col-main">
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h2>推送任务</h2>
+            <p class="hint" id="taskHint">还没任务，点右侧按钮创建第一条定时推送</p>
+          </div>
+          <button class="btn primary" id="btnNew">
+            <svg viewBox="0 0 24 24" class="i"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+            新建任务
+          </button>
+        </div>
+        <div id="taskList" class="task-list"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h2>推送记录</h2>
+            <p class="hint">最近 40 条，含手动测试</p>
+          </div>
+          <button class="btn ghost sm" id="btnClear">清空</button>
+        </div>
+        <div id="historyList" class="history"></div>
+      </div>
+    </section>
+
+    <aside class="col-side">
+      <div class="card sticky">
+        <div class="card-head">
+          <div>
+            <h2>Bark 设置</h2>
+            <p class="hint">作为所有任务的默认推送通道</p>
+          </div>
+        </div>
+
+        <label class="field">
+          <span>服务器地址</span>
+          <input id="serverInput" type="text" placeholder="https://api.day.app" autocomplete="off" spellcheck="false" />
+          <em>官方服务填 https://api.day.app；自建可填 http://IP:8080</em>
+        </label>
+
+        <label class="field">
+          <span>默认设备 Key</span>
+          <input id="keyInput" type="password" placeholder="Bark App 首页那串 Key" autocomplete="off" spellcheck="false" />
+          <em>任务里留空 Key 时使用这里的值</em>
+        </label>
+
+        <div class="row-actions">
+          <button class="btn primary" id="btnSaveSettings">保存设置</button>
+          <button class="btn ghost" id="btnTest">测试推送</button>
+        </div>
+
+        <div class="divider"></div>
+        <ul class="tips">
+          <li><b>怎么拿 Key：</b>iPhone 打开 Bark，首页复制那串地址末尾的字符。</li>
+          <li><b>收不到通知：</b>检查系统通知权限、专注模式，以及服务器地址能否从 NAS 访问。</li>
+          <li><b>数据保存在</b> NAS 应用目录，卸载重装不会丢。</li>
+        </ul>
+      </div>
+    </aside>
+  </main>
+
+  <footer class="foot">Bark 定时推送 · 为飞牛 fnOS 打造 · 仅在本机与局域网内运行</footer>
+</div>
+
+<!-- 任务编辑弹窗 -->
+<div class="mask" id="mask">
+  <div class="modal" role="dialog" aria-modal="true">
+    <div class="modal-head">
+      <h3 id="modalTitle">新建任务</h3>
+      <button class="icon-btn" id="btnClose" aria-label="关闭">
+        <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+
+    <div class="modal-body">
+      <label class="field">
+        <span>任务名称</span>
+        <input id="fName" type="text" placeholder="例如：每日喝水提醒" maxlength="60" />
+      </label>
+
+      <div class="field">
+        <span>推送通知类型</span>
+        <div class="level-grid" id="levelGrid">
+          <label class="level-opt" data-level="active">
+            <input type="radio" name="level" value="active" checked />
+            <b>时效性通知</b>
+            <em>立即亮屏弹出</em>
+          </label>
+          <label class="level-opt" data-level="timeSensitive">
+            <input type="radio" name="level" value="timeSensitive" />
+            <b>重要警告</b>
+            <em>可穿透专注模式</em>
+          </label>
+          <label class="level-opt" data-level="passive">
+            <input type="radio" name="level" value="passive" />
+            <b>静默通知</b>
+            <em>不亮屏，只进通知中心</em>
+          </label>
+          <label class="level-opt" data-level="critical">
+            <input type="radio" name="level" value="critical" />
+            <b>紧急通知</b>
+            <em>响铃且无视静音</em>
+          </label>
+        </div>
+      </div>
+
+      <label class="field">
+        <span>推送标题</span>
+        <input id="fTitle" type="text" placeholder="例如：该喝水啦" maxlength="120" />
+      </label>
+
+      <label class="field">
+        <span>推送内容</span>
+        <textarea id="fBody" rows="4" placeholder="支持 {{date}} {{time}} {{weekday}} {{host}} 占位符"></textarea>
+      </label>
+
+      <div class="field">
+        <span>推送时间</span>
+        <div class="seg" id="segType">
+          <button type="button" data-type="daily" class="on">每天</button>
+          <button type="button" data-type="weekly">每周</button>
+          <button type="button" data-type="once">仅一次</button>
+          <button type="button" data-type="interval">按间隔</button>
+        </div>
+
+        <div class="sched" id="schedDaily">
+          <input id="fTime" type="time" value="09:00" />
+          <em>每天到这个时间推送一次</em>
+        </div>
+
+        <div class="sched hide" id="schedWeekly">
+          <div class="weekdays" id="weekdayBox">
+            <button type="button" data-d="0">一</button>
+            <button type="button" data-d="1">二</button>
+            <button type="button" data-d="2">三</button>
+            <button type="button" data-d="3">四</button>
+            <button type="button" data-d="4">五</button>
+            <button type="button" data-d="5">六</button>
+            <button type="button" data-d="6">日</button>
+          </div>
+          <input id="fTimeW" type="time" value="09:00" />
+          <em>选中星期几，在指定时间推送</em>
+        </div>
+
+        <div class="sched hide" id="schedOnce">
+          <input id="fDatetime" type="datetime-local" />
+          <em>只推送这一次</em>
+        </div>
+
+        <div class="sched hide" id="schedInterval">
+          <div class="inline">
+            <span>每</span>
+            <input id="fMinutes" type="number" min="1" max="10080" value="60" />
+            <span>分钟推送一次</span>
+          </div>
+          <em>从保存时刻开始计算间隔</em>
+        </div>
+      </div>
+
+      <details class="adv">
+        <summary>高级选项（可选）</summary>
+        <div class="adv-body">
+          <label class="field">
+            <span>单独指定服务器地址</span>
+            <input id="fServer" type="text" placeholder="留空则用全局设置" autocomplete="off" />
+          </label>
+          <label class="field">
+            <span>单独指定设备 Key</span>
+            <input id="fKey" type="text" placeholder="留空则用全局设置" autocomplete="off" />
+          </label>
+          <label class="field">
+            <span>通知分组</span>
+            <input id="fGroup" type="text" placeholder="例如：喝水、备份" maxlength="60" />
+          </label>
+          <label class="field">
+            <span>提示音</span>
+            <input id="fSound" type="text" placeholder="例如：alarm、bell（留空用默认）" maxlength="60" />
+          </label>
+        </div>
+      </details>
+
+      <label class="switch-row">
+        <input id="fEnabled" type="checkbox" checked />
+        <span>启用这个任务</span>
+      </label>
+    </div>
+
+    <div class="modal-foot">
+      <span class="err" id="formErr"></span>
+      <div class="row-actions">
+        <button class="btn ghost" id="btnCancel">取消</button>
+        <button class="btn primary" id="btnSaveTask">保存任务</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+<script src="app.js"></script>
+</body>
+</html>

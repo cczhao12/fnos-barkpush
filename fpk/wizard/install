@@ -1,0 +1,31 @@
+[
+  {
+    "stepTitle": "Bark 定时推送",
+    "items": [
+      {
+        "type": "tips",
+        "helpText": "安装后桌面会出现「Bark 定时推送」图标。打开后即可用图形界面填写 <b>Bark 服务器地址</b>、<b>设备 Key</b>、<b>推送时间</b>、<b>推送内容</b> 和 <b>通知类型</b>，到点自动推送到手机。"
+      },
+      {
+        "type": "text",
+        "field": "wizard_bark_server",
+        "label": "Bark 服务器地址",
+        "initValue": "https://api.day.app",
+        "rules": [
+          { "required": true, "message": "请填写 Bark 服务器地址，官方服务为 https://api.day.app" }
+        ]
+      },
+      {
+        "type": "password",
+        "field": "wizard_default_key",
+        "label": "默认设备 Key（可稍后在应用内填写）",
+        "initValue": "",
+        "rules": []
+      },
+      {
+        "type": "tips",
+        "helpText": "设备 Key 可在 iPhone 的 Bark App 首页复制，形如 <b>aBcDeFgHiJkL</b>。稍后在应用界面里改也可以。"
+      }
+    ]
+  }
+]

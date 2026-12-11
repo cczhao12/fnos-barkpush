@@ -1,0 +1,14 @@
+# -*- mode: gitignore -*-
+.DS_Store
+Thumbs.db
+__pycache__/
+*.py[cod]
+.tools/
+dist/
+*.fpk
+.devdata/
+.venv/
+node_modules/
+*.log
+.idea/
+.vscode/
