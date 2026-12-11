@@ -1,5 +1,9 @@
 # Bark 定时推送 · 飞牛 fnOS 应用
 
+[![Build FPK](https://github.com/cczhao12/fnos-barkpush/actions/workflows/build.yml/badge.svg)](https://github.com/cczhao12/fnos-barkpush/actions/workflows/build.yml)
+[![Release](https://img.shields.io/github/v/release/cczhao12/fnos-barkpush?color=blue)](https://github.com/cczhao12/fnos-barkpush/releases)
+[![License](https://img.shields.io/github/license/cczhao12/fnos-barkpush)](LICENSE)
+
 把「定时推送」这件事做进飞牛 NAS：打开一个网页界面，填好 Bark 服务器地址和设备 Key，设好时间、内容和通知类型，到点它就会自动推到你 iPhone 上。
 
 整个应用只有一个 Python 文件和三个前端文件，不依赖 Docker，不依赖第三方库，装完即用。
@@ -28,7 +32,7 @@
 
 ### 方式一：下载现成的 fpk（推荐）
 
-1. 到本仓库 **Releases** 下载最新 `barkpush-<版本>-x86.fpk`
+1. 到 [Releases](https://github.com/cczhao12/fnos-barkpush/releases) 下载最新 `barkpush-<版本>-x86.fpk`
 2. 飞牛桌面 → **应用中心** → 左下角 **手动安装** → 上传该文件
 3. 装完桌面会出现「Bark 定时推送」图标
 
