@@ -5,10 +5,28 @@ export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
 VAR_DIR="${TRIM_PKGVAR:-/var/apps/barkpush/var}"
 CONF="${VAR_DIR}/config.json"
+ETC_DIR="${TRIM_PKGETC:-/var/apps/barkpush/etc}"
+PORT_CONF="${ETC_DIR}/settings.conf"
 
 mkdir -p "${VAR_DIR}" 2>/dev/null
 chmod 700 "${VAR_DIR}" 2>/dev/null
 touch "${VAR_DIR}/app.log" 2>/dev/null
+
+# ---------- 服务端口 ----------
+PORT="${wizard_port:-}"
+case "${PORT}" in
+    ''|*[!0-9]*) PORT=8317 ;;
+esac
+if [ "${PORT}" -lt 1024 ] || [ "${PORT}" -gt 65535 ]; then
+    PORT=8317
+fi
+
+mkdir -p "${ETC_DIR}" 2>/dev/null
+cat > "${PORT_CONF}" <<EOF
+# 由安装向导生成，cmd/main 与 app/server/barkpush.py 都会读取
+PORT=${PORT}
+EOF
+chmod 644 "${PORT_CONF}" 2>/dev/null
 
 SERVER="${wizard_bark_server:-}"
 KEY="${wizard_default_key:-}"

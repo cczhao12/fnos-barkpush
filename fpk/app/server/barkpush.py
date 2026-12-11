@@ -25,8 +25,29 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 APP_DIR = os.environ.get("TRIM_APPDEST", "/var/apps/barkpush/target")
 VAR_DIR = os.environ.get("TRIM_PKGVAR", "/var/apps/barkpush/var")
-PORT = int(os.environ.get("TRIM_SERVICE_PORT", "8317") or 8317)
-VERSION = os.environ.get("TRIM_APPVER", "1.0.0")
+ETC_DIR = os.environ.get("TRIM_PKGETC", "/var/apps/barkpush/etc")
+VERSION = os.environ.get("TRIM_APPVER", "1.0.1")
+
+
+def resolve_port(default=8317):
+    """端口优先级：环境变量 > 安装时写入的 settings.conf > 默认值"""
+    env = (os.environ.get("TRIM_SERVICE_PORT") or "").strip()
+    if env.isdigit() and 1 <= int(env) <= 65535:
+        return int(env)
+    try:
+        with open(os.path.join(ETC_DIR, "settings.conf"), "r", encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if line.startswith("PORT") and "=" in line:
+                    val = line.split("=", 1)[1].strip()
+                    if val.isdigit() and 1 <= int(val) <= 65535:
+                        return int(val)
+    except Exception:
+        pass
+    return default
+
+
+PORT = resolve_port()
 
 WWW_DIR = os.path.join(APP_DIR, "www")
 if not os.path.isdir(WWW_DIR):

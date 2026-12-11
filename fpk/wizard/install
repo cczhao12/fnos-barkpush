@@ -25,6 +25,20 @@
       {
         "type": "tips",
         "helpText": "设备 Key 可在 iPhone 的 Bark App 首页复制，形如 <b>aBcDeFgHiJkL</b>。稍后在应用界面里改也可以。"
+      },
+      {
+        "type": "text",
+        "field": "wizard_port",
+        "label": "服务端口",
+        "initValue": "8317",
+        "rules": [
+          { "required": true, "message": "请填写服务端口，默认 8317" },
+          { "pattern": "^[0-9]+$", "message": "端口只能由数字组成" }
+        ]
+      },
+      {
+        "type": "tips",
+        "helpText": "端口被占用时才需要改，范围 1024–65535。桌面图标会使用这里填的端口，装好后想换端口需要重新安装。"
       }
     ]
   }

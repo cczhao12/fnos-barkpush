@@ -7,10 +7,21 @@ export LANG="${LANG:-zh_CN.UTF-8}"
 
 APP_DIR="${TRIM_APPDEST:-/var/apps/barkpush/target}"
 VAR_DIR="${TRIM_PKGVAR:-/var/apps/barkpush/var}"
+ETC_DIR="${TRIM_PKGETC:-/var/apps/barkpush/etc}"
 PID_FILE="${VAR_DIR}/app.pid"
 LOG_FILE="${VAR_DIR}/app.log"
 SERVER_PY="${APP_DIR}/server/barkpush.py"
-PORT="${TRIM_SERVICE_PORT:-8317}"
+
+# 端口优先级：安装向导写入的 settings.conf > 系统注入的 service_port > 8317
+PORT=""
+PORT_CONF="${ETC_DIR}/settings.conf"
+if [ -r "${PORT_CONF}" ]; then
+    PORT=$(sed -n 's/^[[:space:]]*PORT[[:space:]]*=[[:space:]]*\([0-9]\{1,5\}\).*/\1/p' "${PORT_CONF}" | head -n 1)
+fi
+if [ -z "${PORT}" ]; then
+    PORT="${TRIM_SERVICE_PORT:-8317}"
+fi
+export TRIM_SERVICE_PORT="${PORT}"
 
 log_msg() {
     echo "$(date '+%Y-%m-%d %H:%M:%S') - $1" >> "${LOG_FILE}"
