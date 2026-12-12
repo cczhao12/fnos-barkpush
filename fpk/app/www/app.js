@@ -54,6 +54,16 @@
     });
   }
 
+  // 渲染缓存：内容没变就跳过 innerHTML 赋值。每分钟的自动刷新因此不会重排整个列表，
+  // 滚动中不会抖，老手机上的“一顿一顿”主要来自这里。
+  var htmlCache = {};
+  function setHTML(id, html) {
+    if (htmlCache[id] === html) return;
+    htmlCache[id] = html;
+    var el = $(id);
+    if (el) el.innerHTML = html;
+  }
+
   var toastTimer = null;
   function toast(msg, isErr) {
     var el = $("toast");
@@ -183,11 +193,11 @@
     var list = state.recipients || [];
     var box = $("recList");
     if (!list.length) {
-      box.innerHTML =
-        '<div class="empty rec-empty"><b>还没有接收设备</b>先加一台，任务才有地方可发</div>';
+      setHTML("recList",
+        '<div class="empty rec-empty"><b>还没有接收设备</b>先加一台，任务才有地方可发</div>');
       return;
     }
-    box.innerHTML = list.map(function (r, i) {
+    setHTML("recList", list.map(function (r, i) {
       return '<div class="rec" data-id="' + esc(r.id) + '">' +
         '<div class="rec-top">' +
           '<span class="rec-name">' + esc(r.name) + "</span>" +
@@ -200,10 +210,25 @@
           '<button class="btn ghost sm" data-act="del">删除</button>' +
         "</div>" +
       "</div>";
-    }).join("");
+    }).join(""));
   }
 
   function taskCard(t) {
+    var st = t.schedule || {};
+    // 单次任务的卡片已经用「单次 12-28 09:00」表达了时间，不再重复一行「下次」
+    var when;
+    if (t.enabled) {
+      if (st.type === "once") {
+        when = t.next_run ? "" : "<span>时间已过，不会再推</span>";
+      } else {
+        when = t.next_run
+          ? "<span>下次 <b>" + esc(fmtWhen(t.next_run)) + "</b></span>"
+          : "<span>未排程</span>";
+      }
+    } else {
+      when = isFinished(t) ? "<span>已终止</span>" : "<span>已暂停</span>";
+    }
+
     var badge = "";
     if (t.last_result) {
       badge = '<span class="badge ' + (t.last_result_ok ? "ok" : "fail") + '">' +
@@ -220,9 +245,7 @@
         '<div class="task-meta">' +
           "<span>" + esc(scheduleText(t)) + "</span>" +
           '<span class="who">发给 <b>' + esc(who) + "</b></span>" +
-          (t.enabled
-            ? (t.next_run ? "<span>下次 <b>" + esc(fmtWhen(t.next_run)) + "</b></span>" : "<span>未排程</span>")
-            : (isFinished(t) ? "<span>已终止</span>" : "<span>已暂停</span>")) +
+          when +
           (t.last_run ? "<span>上次 " + esc(fmtShort(t.last_run)) + "</span>" : "") +
         "</div>" +
         (t.title || t.body
@@ -245,7 +268,7 @@
     var box = $("taskGroups");
 
     if (!tasks.length) {
-      box.innerHTML = '<div class="empty"><b>还没有任务</b>点右上角「新建任务」，设好时间它就会自己发</div>';
+      setHTML("taskGroups", '<div class="empty"><b>还没有任务</b>点右上角「新建任务」，设好时间它就会自己发</div>');
       $("taskHint").textContent = "单次的排最前，其后是每天 / 每周 / 每月 / 按间隔";
       return;
     }
@@ -291,7 +314,7 @@
       });
     });
 
-    box.innerHTML = BUCKETS.map(function (b) {
+    setHTML("taskGroups", BUCKETS.map(function (b) {
       var items = buckets[b.key];
       // 这几组没内容时不占版面，日常只留每天/每周/按间隔/一次性几栏
       if (!items.length && b.hideEmpty) return "";
@@ -309,17 +332,17 @@
             : '<div class="g-empty">这段时间没有要推送的任务</div>') +
         "</div>" +
       "</section>";
-    }).join("");
+    }).join(""));
   }
 
   function renderHistory() {
     var hist = state.history || [];
     var box = $("historyList");
     if (!hist.length) {
-      box.innerHTML = '<div class="empty" style="border:none;padding:22px 8px">还没有推送记录</div>';
+      setHTML("historyList", '<div class="empty" style="border:none;padding:22px 8px">还没有推送记录</div>');
       return;
     }
-    box.innerHTML = hist.map(function (h) {
+    setHTML("historyList", hist.map(function (h) {
       return '<div class="hitem">' +
         '<span class="dot ' + (h.ok ? "" : "fail") + '"></span>' +
         '<span class="t">' + esc(fmtShort(h.time)) + "</span>" +
@@ -327,7 +350,7 @@
         (h.recipient ? '<span class="who">→ ' + esc(h.recipient) + "</span>" : "") +
         '<span class="m">' + esc(h.message || "") + "</span>" +
       "</div>";
-    }).join("");
+    }).join(""));
   }
 
   function reload() {
@@ -639,6 +662,7 @@
       saveCollapsed();
       head.parentNode.classList.toggle("closed", collapsed.indexOf(key) >= 0);
       head.setAttribute("aria-expanded", collapsed.indexOf(key) < 0);
+      htmlCache["taskGroups"] = null;
       return;
     }
 
@@ -658,6 +682,8 @@
       b.disabled = true;
       b.textContent = "推送中";
       api("/api/run/" + encodeURIComponent(id), "POST", {}).then(function (d) {
+        b.disabled = false;
+        b.textContent = "立即推送";
         if (d.state) { state = d.state; render(); }
         toast(d.ok ? "已推送：" + (d.message || "成功") : "推送失败：" + (d.message || ""), !d.ok);
       }).catch(function () { b.disabled = false; b.textContent = "立即推送"; });
@@ -685,6 +711,8 @@
       b.disabled = true;
       b.textContent = "发送中";
       api("/api/recipients/" + encodeURIComponent(id) + "/test", "POST", {}).then(function (d) {
+        b.disabled = false;
+        b.textContent = "测试";
         if (d.state) { state = d.state; render(); }
         toast(d.ok ? "测试消息已发到「" + rec.name + "」" : "发送失败：" + (d.message || ""), !d.ok);
       }).catch(function () { b.disabled = false; b.textContent = "测试"; });
