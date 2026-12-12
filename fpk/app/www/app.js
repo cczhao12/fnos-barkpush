@@ -8,6 +8,46 @@
   var schedType = "daily";
   var collapsed = loadCollapsed();
 
+  /* ---- 视口高度 + 滚动锁 ----
+     飞牛 App 内嵌 WKWebView 里 100vh / 100dvh 不一定等于真正看得见的高度，
+     键盘弹出时布局视口也不跟着变。这里把 visualViewport 的真实高度写成 --appvh，
+     弹窗高度只认这个值；同时弹窗打开时把 body 固定住，滑动不会被背后的页面抢走。 */
+  var lockedY = 0;
+  var vvPending = false;
+
+  function syncViewport() {
+    var vv = window.visualViewport;
+    var h = Math.round(vv ? vv.height : window.innerHeight);
+    var top = Math.round(vv ? vv.offsetTop : 0);
+    var root = document.documentElement;
+    root.style.setProperty("--appvh", h + "px");
+    root.style.setProperty("--vvtop", top + "px");
+  }
+
+  function syncViewportSoon() {
+    if (vvPending) return;
+    vvPending = true;
+    requestAnimationFrame(function () { vvPending = false; syncViewport(); });
+  }
+
+  function lockScroll() {
+    if (document.body.classList.contains("is-locked")) return;
+    /* 桌面宽度下锁页面会因为没有滚动条而让内容横向抖一下，只在手机宽度锁 */
+    if (window.innerWidth > 700) return;
+    lockedY = window.pageYOffset || document.documentElement.scrollTop || 0;
+    document.body.style.top = -lockedY + "px";
+    document.body.classList.add("is-locked");
+  }
+
+  function unlockScroll() {
+    if (!document.body.classList.contains("is-locked")) return;
+    document.body.classList.remove("is-locked");
+    document.body.style.top = "";
+    window.scrollTo(0, lockedY);
+  }
+
+  function modalBody() { return $("mask").querySelector(".modal-body"); }
+
   var LEVELS = {
     active: "时效性通知",
     timeSensitive: "重要警告",
@@ -461,7 +501,10 @@
       b.classList.toggle("on", days.indexOf(Number(b.dataset.d)) >= 0);
     });
 
+    syncViewport();
     $("mask").classList.add("show");
+    modalBody().scrollTop = 0;
+    lockScroll();
   }
 
   function updateVolumeLabel() {
@@ -489,6 +532,7 @@
     closeVolPop();
     $("mask").classList.remove("show");
     editingId = null;
+    unlockScroll();
   }
 
   function collect() {
@@ -550,12 +594,16 @@
     $("rName").value = rec ? rec.name : "";
     $("rServer").value = rec ? rec.server : "https://api.day.app";
     $("rKey").value = rec ? rec.key : "";
+    syncViewport();
     $("rmask").classList.add("show");
+    $("rmask").querySelector(".modal-body").scrollTop = 0;
+    lockScroll();
   }
 
   function closeRecip() {
     $("rmask").classList.remove("show");
     editingRecipId = null;
+    unlockScroll();
   }
 
   function saveRecip() {
@@ -747,6 +795,15 @@
       if (d && !d.error) { state = d; render(); }
     }).catch(function () {});
   }, 60000);
+
+  /* 视口变化（旋转、键盘弹出、App 内嵌窗口调整）时同步 --appvh */
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener("resize", syncViewportSoon);
+    window.visualViewport.addEventListener("scroll", syncViewportSoon);
+  }
+  window.addEventListener("resize", syncViewportSoon);
+  window.addEventListener("orientationchange", function () { setTimeout(syncViewport, 150); });
+  syncViewport();
 
   reload();
 })();

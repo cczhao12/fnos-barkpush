@@ -260,8 +260,12 @@ barkpush/
 
 - **布局**：`@media (max-width: 700px)` 里任务卡从横排改竖排——`.task-side`（开关 + 三个按钮）在窄屏占 174px，会把 `.task-main` 挤到 70px，文字出现「一」字一行。改完 `.task-main` 是 293px。
 - **iOS 聚焦放大**：所有输入框在窄屏下字号必须 ≥ 16px，否则点一下输入框，Safari/WKWebView 会自动把整页放大，用户看到的就是"界面错位"。这条比任何布局调整都关键。
-- **高度单位**：弹窗用 `max-height: calc(100dvh - 36px)`，并保留 `vh` 版本作为老系统回退；底部按钮区加 `env(safe-area-inset-bottom)`。
+- **高度单位**：弹窗高度不认 `vh/dvh`，认 JS 写进 `--appvh` 的 `visualViewport.height`（`syncViewport()`），`--vvtop` 同步 `visualViewport.offsetTop`；`vh` 只当兜底。原因：App 内嵌 webview 的 `dvh` 不等于看得见的高度，键盘弹出时布局视口也不跟着变。
 - **弹窗形态**：手机上 `align-items: flex-end` + 整宽 + 顶部圆角，从底部升起（`@keyframes sheet`），键盘弹出时底部按钮不会被顶出屏幕。
+- **滚动归属**：弹窗打开时 `openModal()` / `openRecip()` 会 `lockScroll()`（body 变 `position: fixed` + 记 `pageYOffset`，关闭时还原）。不锁的话在 iOS 上滑到弹窗滚动尽头，手势会传给背后的页面，整页跟着弹，就是楠哥说的"上下左右都有滑条、滑起来特别难受"。
+- **横向溢出**：`.modal-body` 是 `overflow-x: hidden`，`.field/.sched/.mini` 一律 `min-width: 0`，表单控件 `max-width: 100%`；`.weekdays` / `.row-2` / `.inline` 全放开换行。`html, body` 也加了 `overflow-x: hidden`——App 里宁可裁掉也不要出现左右滑条。
+- **禁止放大**：`<meta name="viewport">` 带 `maximum-scale=1`，防止误触捏合把页面放大后一直左右滑。
+- **遮罩**：`backdrop-filter: blur()` 在 WKWebView 上很贵，已从 `.mask` 移除，只在 `hover: hover` 的设备上保留；手机上整屏大阴影也换成了 `0 -1px 24px`。
 - **触摸态**：`@media (hover: none)` 里把 `.group-head:hover` / `.btn.ghost:hover` 的底色还原，否则 iOS 上点过的元素会一直保持 hover 底色，看起来像卡住。
 - **遮罩**：`backdrop-filter: blur()` 在 WKWebView 上很贵，已从 `.mask` 移除，只在 `hover: hover` 的设备上保留。
 
