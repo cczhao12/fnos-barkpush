@@ -16,14 +16,12 @@
   };
   var WEEK = ["一", "二", "三", "四", "五", "六", "日"];
 
-  // 按「任务周期」分组：每天的、每周的、按间隔的、一次性的（再按日期远近切一段）
+  // 按「任务周期」分组：一次性的排最上面（按发生时间由近到远），然后是每天 / 每周 / 按间隔
   var BUCKETS = [
+    { key: "once", title: "一次性", hint: "按发生时间从近到远", sort: "next", hideEmpty: true },
     { key: "daily", title: "每天", hint: "固定时刻，每天都发", sort: "time" },
     { key: "weekly", title: "每周", hint: "按选中的星期几发", sort: "week" },
     { key: "interval", title: "按间隔", hint: "每隔一段时间发一次", sort: "next" },
-    { key: "once30", title: "一次性 · 一个月内", hint: "30 天内只发一次", sort: "next" },
-    { key: "once365", title: "一次性 · 一年内", hint: "30 到 365 天之间", sort: "next" },
-    { key: "onceFar", title: "一次性 · 一年以上", hint: "更远的单次提醒", sort: "next", hideEmpty: true },
     { key: "paused", title: "已暂停", hint: "不会推送，直到重新启用", sort: "next", hideEmpty: true },
     { key: "unscheduled", title: "未排程", hint: "时间已过或还没设好", sort: "next", hideEmpty: true }
   ];
@@ -125,7 +123,7 @@
     return d ? d.getTime() : Infinity;
   }
 
-  // 按任务周期归类；一次性任务再按日期远近分成 一个月内 / 一年内 / 一年以上
+  // 按任务周期归类；一次性任务不再按日期分段，全部归到「一次性」里
   function bucketOf(t) {
     if (!t.enabled) return "paused";
     var s = t.schedule || {};
@@ -133,13 +131,9 @@
     if (s.type === "weekly") return "weekly";
     if (s.type === "interval") return "interval";
 
-    var d = parseLocal(s.datetime) || parseLocal(t.next_run);
-    if (!d) return "unscheduled";
-    var ms = d.getTime() - Date.now();
-    if (ms < 0) return "unscheduled";
-    if (ms <= 30 * 86400000) return "once30";
-    if (ms <= 365 * 86400000) return "once365";
-    return "onceFar";
+    var d = parseLocal(t.next_run) || parseLocal(s.datetime);
+    if (!d || d.getTime() < Date.now()) return "unscheduled";
+    return "once";
   }
 
   function loadCollapsed() {
@@ -238,7 +232,7 @@
 
     if (!tasks.length) {
       box.innerHTML = '<div class="empty"><b>还没有任务</b>点右上角「新建任务」，设好时间它就会自己发</div>';
-      $("taskHint").textContent = "按任务周期分组：每天的、每周的、一次性的分开看";
+      $("taskHint").textContent = "一次性的排最前，其后是每天 / 每周 / 按间隔";
       return;
     }
 
