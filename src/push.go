@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -50,7 +51,8 @@ type barkResp struct {
 
 // barkPush 先走新版 POST /push（支持长文本），失败再回退旧版 GET 路径，
 // 这样官方服务和各种自建分支都能用。
-func barkPush(server, key, title, body, level, group, sound, icon string) (bool, string) {
+// volume 只在 critical（紧急通知）级别生效，Bark 取值 0-10；传 0 表示不指定、跟随手机音量。
+func barkPush(server, key, title, body, level, group, sound, icon string, volume int) (bool, string) {
 	key = strings.TrimSpace(key)
 	if key == "" {
 		return false, "未填写 Bark 设备 Key"
@@ -60,7 +62,7 @@ func barkPush(server, key, title, body, level, group, sound, icon string) (bool,
 	}
 	base := normalizeServer(server)
 
-	payload := map[string]string{
+	payload := map[string]interface{}{
 		"device_key": key,
 		"title":      title,
 		"body":       body,
@@ -74,6 +76,9 @@ func barkPush(server, key, title, body, level, group, sound, icon string) (bool,
 	}
 	if icon != "" {
 		payload["icon"] = icon
+	}
+	if volume > 0 && volume <= 10 {
+		payload["volume"] = volume
 	}
 
 	var lastErr string
@@ -113,6 +118,9 @@ func barkPush(server, key, title, body, level, group, sound, icon string) (bool,
 	}
 	if icon != "" {
 		q.Set("icon", icon)
+	}
+	if volume > 0 && volume <= 10 {
+		q.Set("volume", strconv.Itoa(volume))
 	}
 	req, err := http.NewRequest(http.MethodGet, u+"?"+q.Encode(), nil)
 	if err != nil {

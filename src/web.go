@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -127,6 +128,15 @@ func applyMap(t *Task, m map[string]interface{}) {
 		case "sound":
 			if s, ok := v.(string); ok {
 				t.Sound = s
+			}
+		case "volume":
+			switch n := v.(type) {
+			case float64:
+				t.Volume = int(n)
+			case string:
+				if p, err := strconv.Atoi(strings.TrimSpace(n)); err == nil {
+					t.Volume = p
+				}
 			}
 		case "icon":
 			if s, ok := v.(string); ok {
@@ -435,7 +445,7 @@ func (a *App) handleAPI(w http.ResponseWriter, r *http.Request) {
 				fail(w, 404, "设备不存在")
 				return
 			}
-			okPush, msg := barkPush(rec.Server, rec.Key, "Bark 定时推送 · 测试", "这条消息来自飞牛 NAS，说明这台设备的地址和 Key 都能用。", "active", "", "", "")
+			okPush, msg := barkPush(rec.Server, rec.Key, "Bark 定时推送 · 测试", "这条消息来自飞牛 NAS，说明这台设备的地址和 Key 都能用。", "active", "", "", "", 0)
 			result := "成功：" + msg
 			if !okPush {
 				result = "失败：" + msg
@@ -502,7 +512,7 @@ func (a *App) handleAPI(w http.ResponseWriter, r *http.Request) {
 		if body == "" {
 			body = "如果你看到这条消息，说明 NAS 已经能推送到手机了。"
 		}
-		okPush, msg := barkPush(server, key, title, body, level, "", "", "")
+		okPush, msg := barkPush(server, key, title, body, level, "", "", "", 0)
 		result := "成功：" + msg
 		if !okPush {
 			result = "失败：" + msg

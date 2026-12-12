@@ -375,6 +375,8 @@
     $("fKey").value = task ? task.key : "";
     $("fGroup").value = task ? task.group : "";
     $("fSound").value = task ? task.sound : "";
+    $("fVolume").value = task && task.volume ? task.volume : 0;
+    updateVolumeLabel();
     $("fEnabled").checked = task ? !!task.enabled : true;
 
     var list = state.recipients || [];
@@ -401,6 +403,11 @@
     });
 
     $("mask").classList.add("show");
+  }
+
+  function updateVolumeLabel() {
+    var v = parseInt($("fVolume").value, 10) || 0;
+    $("fVolumeVal").textContent = v === 0 ? "跟随手机" : v + " / 10";
   }
 
   function closeModal() {
@@ -448,6 +455,7 @@
       level: (document.querySelector('input[name="level"]:checked') || {}).value || "active",
       group: $("fGroup").value.trim(),
       sound: $("fSound").value.trim(),
+      volume: parseInt($("fVolume").value, 10) || 0,
       schedule: schedule
     };
   }
@@ -515,6 +523,8 @@
     var el = e.target.closest(".level-opt");
     if (el) setLevel(el.dataset.level);
   });
+
+  $("fVolume").addEventListener("input", updateVolumeLabel);
 
   $("weekdayBox").addEventListener("click", function (e) {
     var b = e.target.closest("button[data-d]");

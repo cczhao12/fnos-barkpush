@@ -23,7 +23,7 @@ const (
 )
 
 var (
-	buildVersion = "2.3.0"
+	buildVersion = "2.4.0"
 	logMu        sync.Mutex
 	logFile      *os.File
 )
@@ -157,7 +157,7 @@ func (a *App) runTask(t *Task, reason string) (bool, string) {
 	}
 	body := renderTemplate(t.Body)
 
-	ok, msg := barkPush(server, key, title, body, t.Level, t.Group, t.Sound, t.Icon)
+	ok, msg := barkPush(server, key, title, body, t.Level, t.Group, t.Sound, t.Icon, t.Volume)
 
 	result := "成功：" + msg
 	if !ok {

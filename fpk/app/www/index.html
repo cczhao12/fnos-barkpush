@@ -204,6 +204,14 @@
             <span>提示音</span>
             <input id="fSound" type="text" placeholder="例如：alarm、bell（留空用默认）" maxlength="60" />
           </label>
+          <div class="field">
+            <span>提示音量（只有「紧急通知」能调）</span>
+            <div class="inline volume-row">
+              <input id="fVolume" type="range" min="0" max="10" step="1" value="0" />
+              <b id="fVolumeVal">跟随手机</b>
+            </div>
+            <em>0 = 不指定，响度由手机音量键决定；1–10 是 Bark 的音量档位，需要 iPhone 上给 Bark 开启「关键警报」权限才生效</em>
+          </div>
         </div>
       </details>
 

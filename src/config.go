@@ -33,6 +33,7 @@ type Task struct {
 	Level        string   `json:"level"`
 	Group        string   `json:"group"`
 	Sound        string   `json:"sound"`
+	Volume       int      `json:"volume"`
 	Icon         string   `json:"icon"`
 	Schedule     Schedule `json:"schedule"`
 	Created      string   `json:"created"`
@@ -118,6 +119,12 @@ func (t *Task) normalize() {
 	t.Body = trimLimit(t.Body, 2000)
 	t.Group = trimLimit(t.Group, 60)
 	t.Sound = trimLimit(t.Sound, 60)
+	if t.Volume < 0 {
+		t.Volume = 0
+	}
+	if t.Volume > 10 {
+		t.Volume = 10
+	}
 	t.Icon = trimLimit(t.Icon, 300)
 	if !validLevel(t.Level) {
 		t.Level = "active"
