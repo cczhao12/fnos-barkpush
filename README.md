@@ -6,14 +6,14 @@
 
 把「定时推送」这件事做进飞牛 NAS：打开一个网页界面，填好 Bark 服务器地址和设备 Key，设好时间、内容和通知类型，到点它就会自动推到你 iPhone 上。
 
-整个应用只有一个 Python 文件和三个前端文件，不依赖 Docker，不依赖第三方库，装完即用。
+后端是一个 Go 写的单文件静态二进制（标准库 only，不依赖 Docker、不依赖 Python、不依赖任何第三方服务），前端是三个原生文件，装完即用。
 
 ![主界面](docs/screenshot-main.png)
 
 ## 功能
 
 - **图形化界面**：桌面图标点开即用，无需敲命令、改配置文件
-- **一个包通吃**：`platform = all`，x86_64 与 ARM 设备共用同一个 fpk
+- **零依赖运行**：Go 静态编译，NAS 上不用装解释器；包里同时含 x86_64 与 ARM64 两个二进制，`platform = all`
 - **端口可选**：装的时候填端口（默认 8317），端口被占用时不用改文件
 - **Bark 服务器可配**：官方 `https://api.day.app` 或自建服务都行
 - **多种推送时间**
@@ -24,9 +24,9 @@
 - **四种通知类型**：时效性通知 / 重要警告 / 静默通知 / 紧急通知，对应 Bark 的 `level`
 - **内容支持占位符**：`{{date}}` `{{time}}` `{{datetime}}` `{{weekday}}` `{{host}}`
 - **立即推送**：不用等到点，手动触发一次验证效果
-- **推送记录**：最近 40 条结果，成功失败一目了然
+- **推送记录**：最近 120 条结果，成功失败一目了然
 - **数据不丢**：配置和记录存在应用数据目录，卸载重装仍在
-- **低占用**：常驻内存约 20 MB，开机随应用中心自启
+- **低占用**：常驻内存约 6 MB，空闲时 CPU 占用基本为 0
 
 ![新建任务](docs/screenshot-task.png)
 
@@ -75,13 +75,18 @@
 
 - 时间按 NAS 系统时区计算，国内一般就是 `Asia/Shanghai`
 - 应用每 15 秒检查一次任务，误差在 15 秒以内
-- 如果 NAS 在计划时间处于关机状态，开机后 6 小时内会补推一次，超过就不再补
+- 如果 NAS 在计划时间处于关机状态，开机后 6 小时内会补推一次，超过就跳过并标记「错过推送时间」
+- 间隔任务从建好那一刻起算，第一次推送在一个间隔之后
+
+### 从 1.x 升级
+
+`config.json` 的字段没变，直接覆盖安装即可，任务和历史记录都在。日志格式、接口路径也保持一致。
 
 ## 开发与构建
 
 ### 环境
 
-- Python 3（仅标准库）
+- Go 1.20+（只用标准库，无第三方依赖）
 - 飞牛官方打包工具 [fnpack](https://developer.fnnas.com/docs/cli/fnpack/)，脚本会自动下载到 `.tools/`
 
 ### 本地跑起来
@@ -96,7 +101,7 @@ PORT=9000 ./scripts/dev.sh
 ### 打包 fpk
 
 ```bash
-./scripts/build.sh              # 生成 dist/barkpush-<版本>-all.fpk（未签名）
+./scripts/build.sh              # 交叉编译 amd64 + arm64，生成 dist/barkpush-<版本>-all.fpk（未签名）
 ./scripts/build.sh --sign       # 用已导入的开发者证书签名
 ```
 
@@ -106,12 +111,12 @@ PORT=9000 ./scripts/dev.sh
 
 `.github/workflows/build.yml` 已经配好：
 
-- 推送到 `main` / 发 PR：自动校验 JSON、Python、JS 语法并打包，产物在 Actions 的 Artifacts 里
+- 推送到 `main` / 发 PR：`setup-go` → `go vet` → 交叉编译 → 打包，产物在 Actions 的 Artifacts 里
 - 打 `v*` 标签：自动创建 Release 并附上 fpk
 
 ```bash
-git tag v1.0.0
-git push origin v1.0.0
+git tag v2.0.0
+git push origin v2.0.0
 ```
 
 ## 项目结构
@@ -119,6 +124,12 @@ git push origin v1.0.0
 ```
 .
 ├── .github/workflows/build.yml   # 云编译
+├── src/                          # Go 后端（单个 main 包，按职责分文件）
+│   ├── main.go                   # 启动、端口解析、调度循环、优雅退出
+│   ├── config.go                 # 配置读写、任务模型、并发保护
+│   ├── schedule.go               # 每天 / 每周 / 仅一次 / 间隔 的时间计算
+│   ├── push.go                   # Bark 请求（POST /push + 旧版 GET 回退）
+│   └── web.go                    # HTTP 路由与静态文件
 ├── fpk/                          # 飞牛应用包目录（fnpack 打包的输入）
 │   ├── manifest                  # 应用身份：名称、版本、端口、桌面入口
 │   ├── ICON.PNG / ICON_256.PNG   # 64 / 256 图标
@@ -126,12 +137,12 @@ git push origin v1.0.0
 │   ├── config/
 │   │   ├── privilege             # 以 package 用户身份运行
 │   │   └── resource              # 不额外声明共享目录
-│   ├── wizard/install            # 安装向导：服务器地址、默认 Key
+│   ├── wizard/install            # 安装向导：服务器地址、默认 Key、端口
 │   └── app/                      # 安装后映射到 target/
-│       ├── server/barkpush.py    # 后端：HTTP 服务 + 调度线程
+│       ├── server/               # 打包时放入 barkpush-linux-amd64 / arm64
 │       ├── www/                  # 前端：index.html / style.css / app.js
 │       └── ui/config             # 桌面入口定义
-├── scripts/build.sh              # 打包脚本
+├── scripts/build.sh              # 交叉编译 + 打包
 ├── scripts/dev.sh                # 本地开发启动
 └── docs/                         # 截图
 ```
@@ -144,8 +155,10 @@ git push origin v1.0.0
 | POST | `/api/settings` | 保存服务器地址与默认 Key |
 | POST | `/api/tasks` | 新建任务 |
 | POST | `/api/tasks/<id>` | 修改任务（含启停） |
+| DELETE | `/api/tasks/<id>` | 删除任务（与 `/api/delete/<id>` 等价） |
 | POST | `/api/run/<id>` | 立即推送一次 |
 | POST | `/api/delete/<id>` | 删除任务 |
+| GET | `/api/ping` | 健康检查，返回版本号 |
 | POST | `/api/test` | 发送测试消息 |
 | POST | `/api/history/clear` | 清空记录 |
 
@@ -153,9 +166,9 @@ git push origin v1.0.0
 
 - 服务监听在 `0.0.0.0:<端口>`，同一局域网内可直连访问，请勿把该端口暴露到公网
 - 端口只在安装时确定，运行中改端口需要重新安装
-- 需要系统自带 `python3`（飞牛 fnOS 默认已装）
 - 通知类型里「紧急通知」需要 iPhone 端在 Bark App 内单独授权关键警报
 - 应用没有做多用户权限，建议只在个人 NAS 使用
+- 一个包同时装了两套二进制，体积约 5 MB（1.x 的 Python 版只有 76 KB）
 
 ## License
 

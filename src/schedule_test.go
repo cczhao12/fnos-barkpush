@@ -1,0 +1,151 @@
+package main
+
+import (
+	"strings"
+	"testing"
+	"time"
+)
+
+func mustTime(t *testing.T, s string) time.Time {
+	t.Helper()
+	v, err := time.ParseInLocation(tsLayout, s, time.Local)
+	if err != nil {
+		t.Fatalf("解析时间失败 %s: %v", s, err)
+	}
+	return v
+}
+
+func TestNextOccurrence(t *testing.T) {
+	// 2026-12-12 是周六（本应用约定 0=周一 … 5=周六 … 6=周日）
+	now := mustTime(t, "2026-12-12 11:20:00")
+
+	cases := []struct {
+		name string
+		task *Task
+		want string
+		has  bool
+	}{
+		{
+			name: "每天还没到点",
+			task: &Task{Schedule: Schedule{Type: "daily", Time: "23:00"}},
+			want: "2026-12-12 23:00:00", has: true,
+		},
+		{
+			name: "每天已过点顺延到明天",
+			task: &Task{Schedule: Schedule{Type: "daily", Time: "08:00"}},
+			want: "2026-12-13 08:00:00", has: true,
+		},
+		{
+			name: "每周一三五取最近的周一",
+			task: &Task{Schedule: Schedule{Type: "weekly", Time: "20:00", Weekdays: []int{0, 2, 4}}},
+			want: "2026-12-14 20:00:00", has: true,
+		},
+		{
+			name: "每周包含今天但时间已过",
+			task: &Task{Schedule: Schedule{Type: "weekly", Time: "09:00", Weekdays: []int{5}}},
+			want: "2026-12-19 09:00:00", has: true,
+		},
+		{
+			name: "每周一天都没选",
+			task: &Task{Schedule: Schedule{Type: "weekly", Time: "09:00"}},
+			want: "", has: false,
+		},
+		{
+			name: "一次性任务",
+			task: &Task{Schedule: Schedule{Type: "once", Datetime: "2026-12-20 08:30"}},
+			want: "2026-12-20 08:30:00", has: true,
+		},
+		{
+			name: "一次性任务已过",
+			task: &Task{Schedule: Schedule{Type: "once", Datetime: "2026-12-01 08:30"}},
+			want: "", has: false,
+		},
+		{
+			name: "间隔任务从创建时间起算",
+			task: &Task{
+				Created:  "2026-12-12 11:00:00",
+				Schedule: Schedule{Type: "interval", Minutes: 10},
+			},
+			want: "2026-12-12 11:30:00", has: true,
+		},
+	}
+
+	for _, c := range cases {
+		got, ok := nextOccurrence(c.task, now)
+		if ok != c.has {
+			t.Errorf("%s: 可用性不符，got %v want %v", c.name, ok, c.has)
+			continue
+		}
+		if ok && got.Format(tsLayout) != c.want {
+			t.Errorf("%s: got %s want %s", c.name, got.Format(tsLayout), c.want)
+		}
+	}
+}
+
+func TestPrevOccurrence(t *testing.T) {
+	now := mustTime(t, "2026-12-12 11:20:00")
+
+	// 今天 08:00 已过 -> 最近一次应是今天 08:00
+	prev, ok := prevOccurrence(&Task{Schedule: Schedule{Type: "daily", Time: "08:00"}}, now)
+	if !ok || prev.Format(tsLayout) != "2026-12-12 08:00:00" {
+		t.Fatalf("每天任务最近一次计算错误：%v %v", prev, ok)
+	}
+
+	// 每天 23:00 还没到 -> 最近一次应是昨天 23:00
+	prev, ok = prevOccurrence(&Task{Schedule: Schedule{Type: "daily", Time: "23:00"}}, now)
+	if !ok || prev.Format(tsLayout) != "2026-12-11 23:00:00" {
+		t.Fatalf("每天任务跨天回退错误：%v %v", prev, ok)
+	}
+
+	// 间隔任务：刚建好时不应立刻触发
+	_, ok = prevOccurrence(&Task{
+		Created:  "2026-12-12 11:19:00",
+		Schedule: Schedule{Type: "interval", Minutes: 10},
+	}, now)
+	if ok {
+		t.Fatal("间隔任务刚创建就判为可推送")
+	}
+
+	// 间隔任务：超过一个间隔后应可触发
+	prev, ok = prevOccurrence(&Task{
+		Created:  "2026-12-12 10:00:00",
+		Schedule: Schedule{Type: "interval", Minutes: 10},
+	}, now)
+	if !ok || prev.Format(tsLayout) != "2026-12-12 11:20:00" {
+		t.Fatalf("间隔任务最近一次计算错误：%v %v", prev, ok)
+	}
+}
+
+func TestNormalize(t *testing.T) {
+	task := &Task{
+		Name:     "   ",
+		Level:    "bogus",
+		Schedule: Schedule{Type: "weird", Weekdays: []int{9, 3, 3, -1, 1}},
+	}
+	task.normalize()
+
+	if task.Name == "" {
+		t.Error("空名称没有被兜底")
+	}
+	if task.Level != "active" {
+		t.Errorf("非法 level 没有被兜底：%s", task.Level)
+	}
+	if task.Schedule.Type != "daily" {
+		t.Errorf("非法调度类型没有被兜底：%s", task.Schedule.Type)
+	}
+	if len(task.Schedule.Weekdays) != 2 {
+		t.Errorf("星期去重/越界处理错误：%v", task.Schedule.Weekdays)
+	}
+	for _, d := range task.Schedule.Weekdays {
+		if d < 0 || d > 6 {
+			t.Errorf("星期越界：%v", task.Schedule.Weekdays)
+		}
+	}
+}
+
+func TestRenderTemplate(t *testing.T) {
+	out := renderTemplate("{{date}}|{{time}}|{{weekday}}")
+	if len(out) < 10 || !strings.Contains(out, "星期") {
+		t.Fatalf("占位符替换异常：%s", out)
+	}
+}

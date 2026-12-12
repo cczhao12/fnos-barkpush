@@ -1,5 +1,5 @@
 appname               = barkpush
-version               = 1.0.1
+version               = 2.0.0
 display_name          = Bark 定时推送
 desc                  = 用图形界面填写 Bark 服务器地址与设备 Key，设定推送时间、推送内容和通知类型，到点自动推送到手机。
 platform              = all
@@ -12,4 +12,4 @@ service_port          = ${wizard_port}
 os_min_version        = 1.2.1200
 ctl_stop              = true
 disable_authorization_path = true
-changelog             = 1.0.1 服务端口改为安装时自选（默认 8317），一个包同时支持 x86 与 ARM 设备。
+changelog             = 2.0.0 后端用 Go 重写（单文件静态编译，去掉 Python 依赖），一个包内含 x86_64 与 ARM64 两套二进制；推送记录上限 120 条，新增错过时间自动跳过。

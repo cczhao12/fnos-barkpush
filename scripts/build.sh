@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# 本地 / CI 通用打包脚本
+# 本地 / CI 通用打包脚本：交叉编译 amd64 + arm64 两个二进制，再打成 fpk
 #   用法：./scripts/build.sh            生成未签名 fpk（本地调试用）
 #         ./scripts/build.sh --sign     使用开发者证书签名（需 fnpack cert import 过）
 #
@@ -24,6 +24,22 @@ PLATFORM=$(sed -n 's/^platform[[:space:]]*=[[:space:]]*//p' fpk/manifest | head 
 
 echo "==> 打包 $APPNAME $VERSION ($PLATFORM)"
 
+# ---------- 准备 Go ----------
+GO_BIN="${GO_BIN:-}"
+if [ -z "$GO_BIN" ]; then
+    if command -v go >/dev/null 2>&1; then
+        GO_BIN="$(command -v go)"
+    elif [ -x /opt/go/bin/go ]; then
+        GO_BIN=/opt/go/bin/go
+    elif [ -x /usr/local/go/bin/go ]; then
+        GO_BIN=/usr/local/go/bin/go
+    else
+        echo "未找到 go，请先安装 Go 1.20+" >&2
+        exit 1
+    fi
+fi
+echo "==> Go：$("$GO_BIN" version)"
+
 # ---------- 准备 fnpack ----------
 mkdir -p "$TOOLS_DIR"
 FNPCK="$TOOLS_DIR/fnpack"
@@ -45,11 +61,21 @@ fi
 find fpk -name '__pycache__' -type d -prune -exec rm -rf {} + 2>/dev/null || true
 find fpk -name '*.pyc' -delete 2>/dev/null || true
 find fpk -name '.DS_Store' -delete 2>/dev/null || true
+rm -f fpk/app/server/barkpush-linux-amd64 fpk/app/server/barkpush-linux-arm64
 
-# ---------- 语法自检 ----------
+# ---------- 编译 ----------
+LDFLAGS="-s -w -X main.buildVersion=${VERSION}"
+for arch in amd64 arm64; do
+    echo "==> 编译 linux/$arch"
+    (cd src && CGO_ENABLED=0 GOOS=linux GOARCH="$arch" \
+        "$GO_BIN" build -trimpath -ldflags "$LDFLAGS" \
+        -o "$ROOT/fpk/app/server/barkpush-linux-${arch}" .)
+done
+chmod 755 fpk/app/server/barkpush-linux-*
+ls -lh fpk/app/server/barkpush-linux-*
+
+# ---------- 打包前自检 ----------
 if command -v python3 >/dev/null 2>&1; then
-    python3 -m py_compile fpk/app/server/barkpush.py
-    rm -rf fpk/app/server/__pycache__
     python3 - <<'PY'
 import json, pathlib, sys
 bad = []
@@ -64,6 +90,15 @@ if bad:
 print('JSON 校验通过')
 PY
 fi
+
+for f in fpk/cmd/*; do
+    [ -f "$f" ] || continue
+    if head -n 1 "$f" 2>/dev/null | grep -q 'bash'; then
+        chmod +x "$f"
+        bash -n "$f"
+    fi
+done
+echo "生命周期脚本校验通过"
 
 # ---------- 打包 ----------
 rm -rf "$DIST_DIR"

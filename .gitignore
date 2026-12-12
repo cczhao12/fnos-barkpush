@@ -12,3 +12,6 @@ node_modules/
 *.log
 .idea/
 .vscode/
+
+# 打包时交叉编译出来的二进制，不进仓库
+fpk/app/server/barkpush-linux-*

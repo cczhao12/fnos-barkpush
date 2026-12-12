@@ -10,7 +10,7 @@ VAR_DIR="${TRIM_PKGVAR:-/var/apps/barkpush/var}"
 ETC_DIR="${TRIM_PKGETC:-/var/apps/barkpush/etc}"
 PID_FILE="${VAR_DIR}/app.pid"
 LOG_FILE="${VAR_DIR}/app.log"
-SERVER_PY="${APP_DIR}/server/barkpush.py"
+SERVER_DIR="${APP_DIR}/server"
 
 # 端口优先级：安装向导写入的 settings.conf > 系统注入的 service_port > 8317
 PORT=""
@@ -27,10 +27,17 @@ log_msg() {
     echo "$(date '+%Y-%m-%d %H:%M:%S') - $1" >> "${LOG_FILE}"
 }
 
-find_python() {
-    for p in /usr/bin/python3 /usr/local/bin/python3 /opt/python3/bin/python3 /usr/bin/python; do
-        if [ -x "$p" ]; then
-            echo "$p"
+# 按 CPU 架构挑二进制：一个包里同时放了 amd64 与 arm64 两个可执行文件
+find_binary() {
+    case "$(uname -m)" in
+        x86_64|amd64)   CANDIDATES="barkpush-linux-amd64" ;;
+        aarch64|arm64)  CANDIDATES="barkpush-linux-arm64" ;;
+        *)              CANDIDATES="barkpush-linux-amd64 barkpush-linux-arm64" ;;
+    esac
+    for name in ${CANDIDATES}; do
+        if [ -f "${SERVER_DIR}/${name}" ]; then
+            chmod +x "${SERVER_DIR}/${name}" 2>/dev/null
+            echo "${SERVER_DIR}/${name}"
             return 0
         fi
     done
@@ -63,19 +70,14 @@ start_process() {
 
     mkdir -p "${VAR_DIR}" 2>/dev/null
 
-    if [ ! -f "${SERVER_PY}" ]; then
-        echo "应用文件缺失：${SERVER_PY}，请重新安装本应用。" > "${TRIM_TEMP_LOGFILE:-/dev/stderr}"
+    BIN=$(find_binary)
+    if [ -z "${BIN}" ]; then
+        echo "应用文件缺失：${SERVER_DIR}/barkpush-linux-*，请重新安装本应用。" > "${TRIM_TEMP_LOGFILE:-/dev/stderr}"
         exit 1
     fi
 
-    PYTHON=$(find_python)
-    if [ -z "${PYTHON}" ]; then
-        echo "未找到 Python 3 解释器，无法启动 Bark 定时推送。" > "${TRIM_TEMP_LOGFILE:-/dev/stderr}"
-        exit 1
-    fi
-
-    log_msg "Starting barkpush with ${PYTHON} (port ${PORT}) ..."
-    nohup "${PYTHON}" "${SERVER_PY}" >> "${LOG_FILE}" 2>&1 &
+    log_msg "Starting ${BIN} (port ${PORT}) ..."
+    nohup "${BIN}" >> "${LOG_FILE}" 2>&1 &
     printf "%s" "$!" > "${PID_FILE}"
 
     # 等待 2 秒确认进程没有立刻退出（例如端口被占用）
