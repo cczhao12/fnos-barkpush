@@ -61,6 +61,44 @@ func intervalBase(t *Task, now time.Time) time.Time {
 	return now.Truncate(time.Minute)
 }
 
+func daysInMonth(y int, mo time.Month, loc *time.Location) int {
+	return time.Date(y, mo+1, 0, 0, 0, 0, 0, loc).Day()
+}
+
+// domOf 把「几号」收敛到当月合法日期：31 号遇上 2 月就推到 2 月最后一天。
+func domOf(y int, mo time.Month, dom int, loc *time.Location) int {
+	if dom < 1 {
+		return 1
+	}
+	if d := daysInMonth(y, mo, loc); dom > d {
+		return d
+	}
+	return dom
+}
+
+// monthlyOccurrence 找每月任务的触发时刻：forward=true 取下一次，false 取最近一次。
+func monthlyOccurrence(s Schedule, now time.Time, forward bool) (time.Time, bool) {
+	h, m := parseHM(s.Time)
+	loc := now.Location()
+	limit := 3
+	for i := 0; i <= limit; i++ {
+		offset := i
+		if !forward {
+			offset = -i
+		}
+		first := time.Date(now.Year(), now.Month()+time.Month(offset), 1, 0, 0, 0, 0, loc)
+		day := domOf(first.Year(), first.Month(), s.DOM, loc)
+		dt := time.Date(first.Year(), first.Month(), day, h, m, 0, 0, loc)
+		if forward && dt.After(now) {
+			return dt, true
+		}
+		if !forward && !dt.After(now) {
+			return dt, true
+		}
+	}
+	return time.Time{}, false
+}
+
 func hasWeekday(days []int, d int) bool {
 	for _, v := range days {
 		if v == d {
@@ -99,6 +137,9 @@ func prevOccurrence(t *Task, now time.Time) (time.Time, bool) {
 			return time.Time{}, false
 		}
 		return base.Add(time.Duration(i*minutes) * time.Minute), true
+
+	case "monthly":
+		return monthlyOccurrence(s, now, false)
 
 	case "weekly":
 		if len(s.Weekdays) == 0 {
@@ -149,6 +190,9 @@ func nextOccurrence(t *Task, now time.Time) (time.Time, bool) {
 		}
 		i := int(now.Sub(base).Minutes())/minutes + 1
 		return base.Add(time.Duration(i*minutes) * time.Minute), true
+
+	case "monthly":
+		return monthlyOccurrence(s, now, true)
 
 	case "weekly":
 		if len(s.Weekdays) == 0 {

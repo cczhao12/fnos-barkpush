@@ -1,5 +1,5 @@
 appname               = barkpush
-version               = 2.4.0
+version               = 2.5.0
 display_name          = Bark 定时推送
 desc                  = 用图形界面填写 Bark 服务器地址与设备 Key，设定推送时间、推送内容和通知类型，到点自动推送到手机。
 platform              = all
@@ -12,4 +12,4 @@ service_port          = ${wizard_port}
 os_min_version        = 1.2.1200
 ctl_stop              = true
 disable_authorization_path = true
-changelog             = 2.4.0 高级选项里新增提示音量（1–10，仅「紧急通知」级别生效），未设置时跟随手机音量。
+changelog             = 2.5.0 新增每月周期与「已终止」分组，一次性改名单次置顶；通知类型横排缩小、必填项加星号、紧急通知音量改为弹出滑杆、图标转红色系。

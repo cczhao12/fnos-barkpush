@@ -61,6 +61,21 @@ func TestNextOccurrence(t *testing.T) {
 			want: "", has: false,
 		},
 		{
+			name: "每月 20 号还没到",
+			task: &Task{Schedule: Schedule{Type: "monthly", Time: "09:00", DOM: 20}},
+			want: "2026-12-20 09:00:00", has: true,
+		},
+		{
+			name: "每月 1 号已过，顺延到下个月",
+			task: &Task{Schedule: Schedule{Type: "monthly", Time: "09:00", DOM: 1}},
+			want: "2027-01-01 09:00:00", has: true,
+		},
+		{
+			name: "每月 31 号，2 月按月末算",
+			task: &Task{Schedule: Schedule{Type: "monthly", Time: "09:00", DOM: 31}},
+			want: "2026-12-31 09:00:00", has: true,
+		},
+		{
 			name: "间隔任务从创建时间起算",
 			task: &Task{
 				Created:  "2026-12-12 11:00:00",
@@ -97,6 +112,18 @@ func TestPrevOccurrence(t *testing.T) {
 		t.Fatalf("每天任务跨天回退错误：%v %v", prev, ok)
 	}
 
+	// 每月 5 号：本月已过，最近一次应是本月 5 号
+	prev, ok = prevOccurrence(&Task{Schedule: Schedule{Type: "monthly", Time: "09:00", DOM: 5}}, now)
+	if !ok || prev.Format(tsLayout) != "2026-12-05 09:00:00" {
+		t.Fatalf("每月任务最近一次计算错误：%v %v", prev, ok)
+	}
+
+	// 每月 20 号：本月还没到，最近一次应是上月 20 号
+	prev, ok = prevOccurrence(&Task{Schedule: Schedule{Type: "monthly", Time: "09:00", DOM: 20}}, now)
+	if !ok || prev.Format(tsLayout) != "2026-11-20 09:00:00" {
+		t.Fatalf("每月任务回退到上月错误：%v %v", prev, ok)
+	}
+
 	// 间隔任务：刚建好时不应立刻触发
 	_, ok = prevOccurrence(&Task{
 		Created:  "2026-12-12 11:19:00",
@@ -113,6 +140,21 @@ func TestPrevOccurrence(t *testing.T) {
 	}, now)
 	if !ok || prev.Format(tsLayout) != "2026-12-12 11:20:00" {
 		t.Fatalf("间隔任务最近一次计算错误：%v %v", prev, ok)
+	}
+}
+
+func TestMonthlyShortMonth(t *testing.T) {
+	// 2027-02-15 看「每月 31 号」下一次：2 月只有 28 天，应落在 2 月 28 日
+	now := mustTime(t, "2027-02-15 10:00:00")
+	got, ok := nextOccurrence(&Task{Schedule: Schedule{Type: "monthly", Time: "08:00", DOM: 31}}, now)
+	if !ok || got.Format(tsLayout) != "2027-02-28 08:00:00" {
+		t.Fatalf("短月收敛错误：%v %v", got, ok)
+	}
+	// 闰年 2028-02 有 29 天
+	now = mustTime(t, "2028-02-15 10:00:00")
+	got, ok = nextOccurrence(&Task{Schedule: Schedule{Type: "monthly", Time: "08:00", DOM: 31}}, now)
+	if !ok || got.Format(tsLayout) != "2028-02-29 08:00:00" {
+		t.Fatalf("闰年收敛错误：%v %v", got, ok)
 	}
 }
 

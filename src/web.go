@@ -87,7 +87,7 @@ func decodeMap(r *http.Request) (map[string]interface{}, error) {
 func applyMap(t *Task, m map[string]interface{}) {
 	for k, v := range m {
 		switch k {
-		case "id", "created", "last_run", "last_result", "last_result_ok", "next_run", "recipient_name":
+		case "id", "created", "last_run", "last_result", "last_result_ok", "finished", "next_run", "recipient_name":
 			continue
 		case "recipient_id":
 			if s, ok := v.(string); ok {
@@ -100,6 +100,10 @@ func applyMap(t *Task, m map[string]interface{}) {
 		case "enabled":
 			if b, ok := v.(bool); ok {
 				t.Enabled = b
+				// 重新启用的任务不再是「已终止」
+				if b {
+					t.Finished = false
+				}
 			}
 		case "server":
 			if s, ok := v.(string); ok {

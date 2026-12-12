@@ -16,13 +16,16 @@
   };
   var WEEK = ["一", "二", "三", "四", "五", "六", "日"];
 
-  // 按「任务周期」分组：一次性的排最上面（按发生时间由近到远），然后是每天 / 每周 / 按间隔
+  // 按「任务周期」分组：单次的排最上面（按发生时间由近到远），依次是每天 / 每周 / 每月 / 按间隔；
+  // 关掉的任务分成「已暂停」（手动关）和「已终止」（单次推完自动收摊）两栏
   var BUCKETS = [
-    { key: "once", title: "一次性", hint: "按发生时间从近到远", sort: "next", hideEmpty: true },
+    { key: "once", title: "单次", hint: "按发生时间从近到远", sort: "next", hideEmpty: true },
     { key: "daily", title: "每天", hint: "固定时刻，每天都发", sort: "time" },
     { key: "weekly", title: "每周", hint: "按选中的星期几发", sort: "week" },
+    { key: "monthly", title: "每月", hint: "每月固定几号发", sort: "dom" },
     { key: "interval", title: "按间隔", hint: "每隔一段时间发一次", sort: "next" },
-    { key: "paused", title: "已暂停", hint: "不会推送，直到重新启用", sort: "next", hideEmpty: true },
+    { key: "paused", title: "已暂停", hint: "手动关掉的，启用后继续", sort: "next", hideEmpty: true },
+    { key: "terminated", title: "已终止", hint: "单次任务已经推完", sort: "last", hideEmpty: true },
     { key: "unscheduled", title: "未排程", hint: "时间已过或还没设好", sort: "next", hideEmpty: true }
   ];
 
@@ -103,11 +106,14 @@
       var days = (s.weekdays || []).map(function (d) { return "周" + WEEK[d]; }).join("、");
       return (days || "每周") + " " + (s.time || "");
     }
+    if (s.type === "monthly") {
+      return "每月 " + (s.dom || 1) + " 号 " + (s.time || "09:00");
+    }
     if (s.type === "once") {
       var dt = parseLocal(s.datetime);
-      if (!dt) return "仅一次";
+      if (!dt) return "单次";
       var sameYear = dt.getFullYear() === new Date().getFullYear();
-      return "仅一次 " + (sameYear ? String(s.datetime).slice(5, 16) : String(s.datetime).slice(0, 16));
+      return "单次 " + (sameYear ? String(s.datetime).slice(5, 16) : String(s.datetime).slice(0, 16));
     }
     if (s.type === "interval") return "每 " + (s.minutes || 60) + " 分钟";
     return "每天 " + (s.time || "09:00");
@@ -123,12 +129,20 @@
     return d ? d.getTime() : Infinity;
   }
 
-  // 按任务周期归类；一次性任务不再按日期分段，全部归到「一次性」里
+  // 按任务周期归类；单次任务不再按日期分段，全部归到「单次」里
+  function isFinished(t) {
+    if (t.enabled) return false;
+    if (t.finished) return true;
+    // 老数据没有 finished 字段时靠「单次 + 推过」判断
+    return (t.schedule || {}).type === "once" && !!t.last_run;
+  }
+
   function bucketOf(t) {
-    if (!t.enabled) return "paused";
+    if (!t.enabled) return isFinished(t) ? "terminated" : "paused";
     var s = t.schedule || {};
     if (s.type === "daily") return "daily";
     if (s.type === "weekly") return "weekly";
+    if (s.type === "monthly") return "monthly";
     if (s.type === "interval") return "interval";
 
     var d = parseLocal(t.next_run) || parseLocal(s.datetime);
@@ -208,7 +222,7 @@
           '<span class="who">发给 <b>' + esc(who) + "</b></span>" +
           (t.enabled
             ? (t.next_run ? "<span>下次 <b>" + esc(fmtWhen(t.next_run)) + "</b></span>" : "<span>未排程</span>")
-            : "<span>已暂停</span>") +
+            : (isFinished(t) ? "<span>已终止</span>" : "<span>已暂停</span>")) +
           (t.last_run ? "<span>上次 " + esc(fmtShort(t.last_run)) + "</span>" : "") +
         "</div>" +
         (t.title || t.body
@@ -232,7 +246,7 @@
 
     if (!tasks.length) {
       box.innerHTML = '<div class="empty"><b>还没有任务</b>点右上角「新建任务」，设好时间它就会自己发</div>';
-      $("taskHint").textContent = "一次性的排最前，其后是每天 / 每周 / 按间隔";
+      $("taskHint").textContent = "单次的排最前，其后是每天 / 每周 / 每月 / 按间隔";
       return;
     }
 
@@ -248,6 +262,17 @@
           var dt = minutesOf((a.schedule || {}).time) - minutesOf((b.schedule || {}).time);
           if (dt) return dt;
           return nextMs(a) - nextMs(b);
+        }
+        if (cfg.sort === "dom") {
+          var da = (a.schedule && a.schedule.dom) || 1;
+          var db = (b.schedule && b.schedule.dom) || 1;
+          if (da !== db) return da - db;
+          var dm = minutesOf((a.schedule || {}).time) - minutesOf((b.schedule || {}).time);
+          if (dm) return dm;
+          return nextMs(a) - nextMs(b);
+        }
+        if (cfg.sort === "last") {
+          return String(b.last_run || "").localeCompare(String(a.last_run || ""));
         }
         if (cfg.sort === "week") {
           var wa = (a.schedule && a.schedule.weekdays && a.schedule.weekdays.length)
@@ -329,17 +354,25 @@
     });
     $("schedDaily").classList.toggle("hide", type !== "daily");
     $("schedWeekly").classList.toggle("hide", type !== "weekly");
+    $("schedMonthly").classList.toggle("hide", type !== "monthly");
     $("schedOnce").classList.toggle("hide", type !== "once");
     $("schedInterval").classList.toggle("hide", type !== "interval");
   }
 
-  function setLevel(level) {
+  // 选中「紧急通知」时才弹出音量条，其它级别不弹（iOS 只允许 critical 调音量）
+  function setLevel(level, openVolume) {
     Array.prototype.forEach.call($("levelGrid").children, function (el) {
       var on = el.dataset.level === level;
       el.classList.toggle("on", on);
       el.querySelector("input").checked = on;
     });
+    if (openVolume && level === "critical") openVolPop();
+    else if (level !== "critical") closeVolPop();
   }
+
+  function openVolPop() { $("volPop").classList.remove("hide"); }
+
+  function closeVolPop() { $("volPop").classList.add("hide"); }
 
   function fillRecipientOptions(selectedId) {
     var sel = $("fRecipient");
@@ -377,6 +410,7 @@
     $("fSound").value = task ? task.sound : "";
     $("fVolume").value = task && task.volume ? task.volume : 0;
     updateVolumeLabel();
+    closeVolPop();
     $("fEnabled").checked = task ? !!task.enabled : true;
 
     var list = state.recipients || [];
@@ -388,6 +422,8 @@
     setSched(s.type || "daily");
     $("fTime").value = s.time || "09:00";
     $("fTimeW").value = s.time || "09:00";
+    $("fTimeM").value = s.time || "09:00";
+    $("fDom").value = String(s.dom || 1);
     $("fMinutes").value = s.minutes || 60;
     if (s.datetime) {
       $("fDatetime").value = s.datetime.replace(" ", "T").slice(0, 16);
@@ -408,16 +444,32 @@
   function updateVolumeLabel() {
     var v = parseInt($("fVolume").value, 10) || 0;
     $("fVolumeVal").textContent = v === 0 ? "跟随手机" : v + " / 10";
+    var chip = $("volChip");
+    chip.textContent = v ? " · 音量 " + v : "";
+    chip.classList.toggle("hide", !v);
+  }
+
+  function defaultName(schedule, title) {
+    var t = String(title || "").trim();
+    if (t) return t.slice(0, 24);
+    if (schedule.type === "daily") return "每天 " + schedule.time;
+    if (schedule.type === "weekly") {
+      var days = (schedule.weekdays || []).map(function (d) { return WEEK[d]; }).join("、");
+      return "每周" + (days ? days : "") + " " + schedule.time;
+    }
+    if (schedule.type === "monthly") return "每月 " + schedule.dom + " 号 " + schedule.time;
+    if (schedule.type === "once") return "单次 " + String(schedule.datetime || "").slice(5, 16);
+    return "每 " + schedule.minutes + " 分钟";
   }
 
   function closeModal() {
+    closeVolPop();
     $("mask").classList.remove("show");
     editingId = null;
   }
 
   function collect() {
     var name = $("fName").value.trim();
-    if (!name) { $("formErr").textContent = "请填写任务名称"; return null; }
 
     if (!(state.recipients || []).length) {
       $("formErr").textContent = "先到右侧添加一台接收设备";
@@ -434,6 +486,9 @@
         if (b.classList.contains("on")) schedule.weekdays.push(Number(b.dataset.d));
       });
       if (!schedule.weekdays.length) { $("formErr").textContent = "请至少选择一天"; return null; }
+    } else if (schedType === "monthly") {
+      schedule.time = $("fTimeM").value || "09:00";
+      schedule.dom = parseInt($("fDom").value, 10) || 1;
     } else if (schedType === "once") {
       var v = $("fDatetime").value;
       if (!v) { $("formErr").textContent = "请选择推送时间"; return null; }
@@ -444,13 +499,17 @@
       schedule.minutes = m;
     }
 
+    var title = $("fTitle").value.trim();
+    if (!title) { $("formErr").textContent = "请填写推送标题，手机上显示的就是它"; return null; }
+    if (!name) name = defaultName(schedule, title);
+
     return {
       name: name,
       enabled: $("fEnabled").checked,
       recipient_id: $("fRecipient").value || "",
       server: $("fServer").value.trim(),
       key: $("fKey").value.trim(),
-      title: $("fTitle").value.trim(),
+      title: title,
       body: $("fBody").value.trim(),
       level: (document.querySelector('input[name="level"]:checked') || {}).value || "active",
       group: $("fGroup").value.trim(),
@@ -521,10 +580,26 @@
 
   $("levelGrid").addEventListener("click", function (e) {
     var el = e.target.closest(".level-opt");
-    if (el) setLevel(el.dataset.level);
+    if (el) setLevel(el.dataset.level, true);
   });
 
   $("fVolume").addEventListener("input", updateVolumeLabel);
+
+  // 点到音量条外面就收起，值已经跟着滑杆记下了。
+  // 用 click（冒泡末端）而不是 pointerdown，避免先收起、布局一变把这一下点击吃掉
+  document.addEventListener("click", function (e) {
+    if ($("volPop").classList.contains("hide")) return;
+    if (e.target.closest("#volPop")) return;
+    if (e.target.closest('.level-opt[data-level="critical"]')) return;
+    closeVolPop();
+  });
+
+  // 每月几号的下拉：1–31
+  (function () {
+    var opts = "";
+    for (var d = 1; d <= 31; d++) opts += '<option value="' + d + '">' + d + " 号</option>";
+    $("fDom").innerHTML = opts;
+  })();
 
   $("weekdayBox").addEventListener("click", function (e) {
     var b = e.target.closest("button[data-d]");

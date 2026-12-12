@@ -23,7 +23,7 @@ const (
 )
 
 var (
-	buildVersion = "2.4.0"
+	buildVersion = "2.5.0"
 	logMu        sync.Mutex
 	logFile      *os.File
 )
@@ -174,7 +174,9 @@ func (a *App) runTask(t *Task, reason string) (bool, string) {
 			x.LastResult = result
 			x.LastResultOK = ok
 			if disableOnce {
+				// 单次任务推完就自动收摊，界面归到「已终止」
 				x.Enabled = false
+				x.Finished = true
 			}
 		}
 		if len([]rune(body)) > 200 {

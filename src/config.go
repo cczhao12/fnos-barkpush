@@ -13,10 +13,11 @@ import (
 // Schedule 描述任务的重复规则。字段名与 JSON 键跟旧版（Python）保持一致，
 // 老用户升级上来配置可以直接沿用。
 type Schedule struct {
-	Type     string `json:"type"`     // daily / weekly / once / interval
+	Type     string `json:"type"`     // daily / weekly / monthly / once / interval
 	Time     string `json:"time"`     // HH:MM
 	Weekdays []int  `json:"weekdays"` // 0=周一 … 6=周日
-	Datetime string `json:"datetime"` // 仅一次性任务：YYYY-MM-DD HH:MM
+	DOM      int    `json:"dom"`      // 仅每月任务：几号（1–31，短月按月末算）
+	Datetime string `json:"datetime"` // 仅单次任务：YYYY-MM-DD HH:MM
 	Minutes  int    `json:"minutes"`  // 间隔任务的分钟数
 	Start    string `json:"start"`    // 间隔任务的起点
 }
@@ -40,6 +41,8 @@ type Task struct {
 	LastRun      string   `json:"last_run"`
 	LastResult   string   `json:"last_result"`
 	LastResultOK bool     `json:"last_result_ok"`
+	// Finished 表示单次任务已经推完、自动停用，界面上归到「已终止」
+	Finished bool `json:"finished"`
 }
 
 // Recipient 是一台接收设备：一个人的 Bark 服务器地址 + 设备 Key。
@@ -132,9 +135,15 @@ func (t *Task) normalize() {
 
 	s := &t.Schedule
 	switch s.Type {
-	case "daily", "weekly", "once", "interval":
+	case "daily", "weekly", "monthly", "once", "interval":
 	default:
 		s.Type = "daily"
+	}
+	if s.DOM < 1 {
+		s.DOM = 1
+	}
+	if s.DOM > 31 {
+		s.DOM = 31
 	}
 	if s.Time == "" {
 		s.Time = "09:00"
@@ -244,8 +253,13 @@ func (s *Store) load() error {
 		}
 	}
 	for _, t := range c.Tasks {
-		if t != nil {
-			t.normalize()
+		if t == nil {
+			continue
+		}
+		t.normalize()
+		// 旧数据没有 finished 字段：单次任务推过且已经关掉，就是「已终止」而不是「已暂停」
+		if t.Schedule.Type == "once" && !t.Enabled && !t.Finished && t.LastRun != "" {
+			t.Finished = true
 		}
 	}
 	s.cfg = c
