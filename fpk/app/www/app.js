@@ -5,7 +5,7 @@
   var state = { version: "", now: "", recipients: [], tasks: [], history: [] };
   var editingId = null;
   var editingRecipId = null;
-  var schedType = "daily";
+  var schedType = "once";
   var collapsed = loadCollapsed();
 
   /* ---- 视口高度 + 滚动锁 ----
@@ -482,7 +482,7 @@
     setLevel(task ? task.level : "active");
 
     var s = (task && task.schedule) || {};
-    setSched(s.type || "daily");
+    setSched(s.type || "once");
     $("fTime").value = s.time || "09:00";
     $("fTimeW").value = s.time || "09:00";
     $("fTimeM").value = s.time || "09:00";

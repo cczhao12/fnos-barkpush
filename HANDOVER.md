@@ -265,6 +265,8 @@ barkpush/
 - **滚动归属**：弹窗打开时 `openModal()` / `openRecip()` 会 `lockScroll()`（body 变 `position: fixed` + 记 `pageYOffset`，关闭时还原）。不锁的话在 iOS 上滑到弹窗滚动尽头，手势会传给背后的页面，整页跟着弹，就是楠哥说的"上下左右都有滑条、滑起来特别难受"。
 - **横向溢出**：`.modal-body` 是 `overflow-x: hidden`，`.field/.sched/.mini` 一律 `min-width: 0`，表单控件 `max-width: 100%`；`.weekdays` / `.row-2` / `.inline` 全放开换行。`html, body` 也加了 `overflow-x: hidden`——App 里宁可裁掉也不要出现左右滑条。
 - **禁止放大**：`<meta name="viewport">` 带 `maximum-scale=1`，防止误触捏合把页面放大后一直左右滑。
+- **日期/时间控件在 WebKit 上会忽略宽度**：`input[type=time|datetime-local]` 在 iOS 上带系统「下拉按钮」外观，`width:100%` 不生效，框比容器宽十几像素、右圆角被裁。修法是文件末尾 `@supports (-webkit-touch-callout: none)` 里改成 `appearance:none` + 左对齐 + 收回右侧留白；桌面 Chrome 保留原生外观和那颗时钟按钮。改这里记得两种引擎都看一眼。
+- **新建任务的默认周期是「单次」**（`schedType` 初值、`setSched(s.type || "once")`、`#segType` 里 `once` 排第一并带 `class="on"`），三处要一起改，否则新建和编辑会不一致。
 - **遮罩**：`backdrop-filter: blur()` 在 WKWebView 上很贵，已从 `.mask` 移除，只在 `hover: hover` 的设备上保留；手机上整屏大阴影也换成了 `0 -1px 24px`。
 - **触摸态**：`@media (hover: none)` 里把 `.group-head:hover` / `.btn.ghost:hover` 的底色还原，否则 iOS 上点过的元素会一直保持 hover 底色，看起来像卡住。
 - **遮罩**：`backdrop-filter: blur()` 在 WKWebView 上很贵，已从 `.mask` 移除，只在 `hover: hover` 的设备上保留。

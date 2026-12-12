@@ -23,7 +23,7 @@ const (
 )
 
 var (
-	buildVersion = "2.5.2"
+	buildVersion = "2.5.3"
 	logMu        sync.Mutex
 	logFile      *os.File
 )

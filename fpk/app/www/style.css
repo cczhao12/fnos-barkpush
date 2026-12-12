@@ -661,8 +661,25 @@ body.is-locked {
 /* 时间/日期输入右侧的拾取按钮：加宽、给底色，鼠标更好点 */
 .sched input[type="time"],
 .sched input[type="datetime-local"] {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  display: block;
+  box-sizing: border-box;
   padding-right: 50px;
   cursor: pointer;
+}
+
+/* WebKit 里日期控件的内层值有隐式最小宽度，会把框挤到比容器还宽 */
+.sched input[type="time"]::-webkit-date-and-time-value,
+.sched input[type="datetime-local"]::-webkit-date-and-time-value {
+  min-width: 0;
+  text-align: left;
+}
+
+.sched input[type="time"]::-webkit-datetime-edit,
+.sched input[type="datetime-local"]::-webkit-datetime-edit {
+  min-width: 0;
 }
 
 .sched input[type="time"]::-webkit-calendar-picker-indicator,
@@ -1068,4 +1085,22 @@ body.is-locked {
   .group-head:hover { background: transparent; }
   .btn.ghost:hover { background: transparent; color: var(--text-2); }
   .icon-btn:hover { background: transparent; color: var(--text-3); }
+}
+
+/* iOS / 飞牛 App 的 WKWebView：
+   1) 日期控件默认按系统「下拉按钮」外观渲染，会忽略 width:100%，右边被截成半个框；
+   2) 它也不渲染我们自定义的日历图标，那段右侧留白纯属浪费。
+   只在 WebKit 触摸端（iOS）这么干，桌面 Chrome 保留原生外观和那颗时钟按钮。 */
+@supports (-webkit-touch-callout: none) {
+  .sched input[type="time"],
+  .sched input[type="datetime-local"] {
+    -webkit-appearance: none;
+    appearance: none;
+    text-align: left;
+    padding-right: 12px;
+  }
+  .sched input[type="time"]::-webkit-calendar-picker-indicator,
+  .sched input[type="datetime-local"]::-webkit-calendar-picker-indicator {
+    display: none;
+  }
 }
