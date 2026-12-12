@@ -11,12 +11,13 @@ import (
 )
 
 type stateResp struct {
-	Version    string     `json:"version"`
-	Now        string     `json:"now"`
-	BarkServer string     `json:"bark_server"`
-	DefaultKey string     `json:"default_key"`
-	Tasks      []taskView `json:"tasks"`
-	History    []History  `json:"history"`
+	Version    string       `json:"version"`
+	Now        string       `json:"now"`
+	BarkServer string       `json:"bark_server"`
+	DefaultKey string       `json:"default_key"`
+	Recipients []*Recipient `json:"recipients"`
+	Tasks      []taskView   `json:"tasks"`
+	History    []History    `json:"history"`
 }
 
 func (a *App) snapshot() stateResp {
@@ -34,13 +35,15 @@ func (a *App) snapshot() stateResp {
 			}
 		}
 		cp := *t
-		tasks = append(tasks, taskView{Task: &cp, NextRun: next})
+		_, _, who := resolveTarget(&cfg, t)
+		tasks = append(tasks, taskView{Task: &cp, NextRun: next, RecipientName: who})
 	}
 	return stateResp{
 		Version:    a.version,
 		Now:        now.Format(tsLayout),
 		BarkServer: cfg.BarkServer,
 		DefaultKey: cfg.DefaultKey,
+		Recipients: cfg.Recipients,
 		Tasks:      tasks,
 		History:    cfg.History,
 	}
@@ -83,8 +86,12 @@ func decodeMap(r *http.Request) (map[string]interface{}, error) {
 func applyMap(t *Task, m map[string]interface{}) {
 	for k, v := range m {
 		switch k {
-		case "id", "created", "last_run", "last_result", "last_result_ok", "next_run":
+		case "id", "created", "last_run", "last_result", "last_result_ok", "next_run", "recipient_name":
 			continue
+		case "recipient_id":
+			if s, ok := v.(string); ok {
+				t.RecipientID = strings.TrimSpace(s)
+			}
 		case "name":
 			if s, ok := v.(string); ok {
 				t.Name = s
@@ -188,6 +195,68 @@ func findTask(c *Config, id string) *Task {
 	return nil
 }
 
+func applyRecipient(r *Recipient, m map[string]interface{}) {
+	if s, ok := m["name"].(string); ok {
+		r.Name = s
+	}
+	if s, ok := m["server"].(string); ok {
+		r.Server = s
+	}
+	if s, ok := m["key"].(string); ok {
+		r.Key = s
+	}
+}
+
+func newRecipientID(c Config) string {
+	base := time.Now().UnixMilli()
+	for i := 0; i < 1000; i++ {
+		id := "r" + itoa(base+int64(i))
+		if findRecipient(&c, id) == nil {
+			return id
+		}
+	}
+	return "r" + itoa(time.Now().UnixNano())
+}
+
+func (a *App) deleteRecipient(w http.ResponseWriter, id string) {
+	var exists bool
+	var name string
+	var used int
+	_, err := a.store.Mutate(func(c *Config) {
+		used = 0
+		for _, t := range c.Tasks {
+			if t != nil && t.RecipientID == id {
+				used++
+			}
+		}
+		if used > 0 {
+			return
+		}
+		for i, r := range c.Recipients {
+			if r != nil && r.ID == id {
+				exists = true
+				name = r.Name
+				c.Recipients = append(c.Recipients[:i], c.Recipients[i+1:]...)
+				return
+			}
+		}
+	})
+	if err != nil {
+		fail(w, 500, "删除失败："+err.Error())
+		return
+	}
+	if used > 0 && !exists {
+		fail(w, 409, "还有 "+itoa(int64(used))+" 个任务在给这台设备发消息，先改掉它们再删")
+		return
+	}
+	if !exists {
+		fail(w, 404, "设备不存在")
+		return
+	}
+	logf("删除接收设备：%s", name)
+	okState(w, a)
+}
+
 func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(r.URL.Path, "/api/") {
 		a.handleAPI(w, r)
@@ -248,12 +317,7 @@ func (a *App) handleAPI(w http.ResponseWriter, r *http.Request) {
 			applyMap(t, m)
 			t.normalize()
 			t.ID = newID(*c)
-			now := time.Now()
-			t.Created = now.Format(tsLayout)
-			// 如果这一轮的时间点已经过去超过 2 分钟，就不补推刚建好的任务
-			if prev, ok := prevOccurrence(t, now); ok && now.Sub(prev) > 2*time.Minute {
-				t.LastRun = t.Created
-			}
+			t.Created = time.Now().Format(tsLayout)
 			c.Tasks = append(c.Tasks, t)
 			created = t
 		})
@@ -314,6 +378,105 @@ func (a *App) handleAPI(w http.ResponseWriter, r *http.Request) {
 
 	case strings.HasPrefix(p, "/api/delete/") && post:
 		a.deleteTask(w, strings.TrimPrefix(p, "/api/delete/"))
+
+	case p == "/api/recipients" && post:
+		m, err := decodeMap(r)
+		if err != nil {
+			fail(w, 400, "请求格式不正确")
+			return
+		}
+		var created *Recipient
+		_, err = a.store.Mutate(func(c *Config) {
+			rec := &Recipient{Created: time.Now().Format(tsLayout)}
+			applyRecipient(rec, m)
+			rec.ID = newRecipientID(*c)
+			rec.normalize()
+			c.Recipients = append(c.Recipients, rec)
+			created = rec
+		})
+		if err != nil {
+			fail(w, 500, "保存失败："+err.Error())
+			return
+		}
+		if created != nil {
+			logf("新增接收设备：%s", created.Name)
+		}
+		okState(w, a)
+
+	case strings.HasPrefix(p, "/api/recipients/") && (post || r.Method == http.MethodDelete):
+		rest := strings.TrimPrefix(p, "/api/recipients/")
+		id := rest
+		isTest := false
+		if strings.HasSuffix(rest, "/test") {
+			id = strings.TrimSuffix(rest, "/test")
+			isTest = true
+		}
+		id = strings.TrimSuffix(id, "/")
+		if strings.TrimSpace(id) == "" {
+			fail(w, 400, "缺少设备 ID")
+			return
+		}
+
+		if r.Method == http.MethodDelete && !isTest {
+			a.deleteRecipient(w, id)
+			return
+		}
+
+		m, err := decodeMap(r)
+		if err != nil {
+			fail(w, 400, "请求格式不正确")
+			return
+		}
+
+		if isTest {
+			cfg := a.store.View()
+			rec := findRecipient(&cfg, id)
+			if rec == nil {
+				fail(w, 404, "设备不存在")
+				return
+			}
+			okPush, msg := barkPush(rec.Server, rec.Key, "Bark 定时推送 · 测试", "这条消息来自飞牛 NAS，说明这台设备的地址和 Key 都能用。", "active", "", "", "")
+			result := "成功：" + msg
+			if !okPush {
+				result = "失败：" + msg
+			}
+			_, _ = a.store.Mutate(func(c *Config) {
+				addHistory(c, History{
+					Time:      time.Now().Format(tsLayout),
+					Task:      "测试推送",
+					Title:     "Bark 定时推送 · 测试",
+					Body:      "这条消息来自飞牛 NAS，说明这台设备的地址和 Key 都能用。",
+					Level:     "active",
+					Recipient: rec.Name,
+					OK:        okPush,
+					Message:   msg,
+					Reason:    "测试",
+				})
+			})
+			logf("测试推送 -> %s：%s", rec.Name, result)
+			writeJSON(w, 200, map[string]interface{}{"ok": okPush, "message": msg, "state": a.snapshot()})
+			return
+		}
+
+		var exists bool
+		_, err = a.store.Mutate(func(c *Config) {
+			rec := findRecipient(c, id)
+			if rec == nil {
+				return
+			}
+			exists = true
+			applyRecipient(rec, m)
+			rec.normalize()
+		})
+		if err != nil {
+			fail(w, 500, "保存失败："+err.Error())
+			return
+		}
+		if !exists {
+			fail(w, 404, "设备不存在")
+			return
+		}
+		okState(w, a)
 
 	case p == "/api/test" && post:
 		m, err := decodeMap(r)

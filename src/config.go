@@ -25,6 +25,7 @@ type Task struct {
 	ID           string   `json:"id"`
 	Name         string   `json:"name"`
 	Enabled      bool     `json:"enabled"`
+	RecipientID  string   `json:"recipient_id"`
 	Server       string   `json:"server"`
 	Key          string   `json:"key"`
 	Title        string   `json:"title"`
@@ -40,29 +41,42 @@ type Task struct {
 	LastResultOK bool     `json:"last_result_ok"`
 }
 
-// taskView 是返回给前端的结构：在任务本体上多一个算出来的 next_run，
+// Recipient 是一台接收设备：一个人的 Bark 服务器地址 + 设备 Key。
+// 存成列表后，建任务时只要挑名字，不用每次手输。
+type Recipient struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Server  string `json:"server"`
+	Key     string `json:"key"`
+	Created string `json:"created"`
+}
+
+// taskView 是返回给前端的结构：在任务本体上多算一个 next_run 和收件人名字，
 // 但不会写回配置文件。
 type taskView struct {
 	*Task
-	NextRun string `json:"next_run"`
+	NextRun       string `json:"next_run"`
+	RecipientName string `json:"recipient_name"`
 }
 
 type History struct {
-	Time    string `json:"time"`
-	Task    string `json:"task"`
-	Title   string `json:"title"`
-	Body    string `json:"body"`
-	Level   string `json:"level"`
-	OK      bool   `json:"ok"`
-	Message string `json:"message"`
-	Reason  string `json:"reason"`
+	Time      string `json:"time"`
+	Task      string `json:"task"`
+	Title     string `json:"title"`
+	Body      string `json:"body"`
+	Level     string `json:"level"`
+	Recipient string `json:"recipient"`
+	OK        bool   `json:"ok"`
+	Message   string `json:"message"`
+	Reason    string `json:"reason"`
 }
 
 type Config struct {
-	BarkServer string    `json:"bark_server"`
-	DefaultKey string    `json:"default_key"`
-	Tasks      []*Task   `json:"tasks"`
-	History    []History `json:"history"`
+	BarkServer string       `json:"bark_server"`
+	DefaultKey string       `json:"default_key"`
+	Recipients []*Recipient `json:"recipients"`
+	Tasks      []*Task      `json:"tasks"`
+	History    []History    `json:"history"`
 }
 
 const (
@@ -135,6 +149,14 @@ func (t *Task) normalize() {
 
 func (c Config) clone() Config {
 	n := Config{BarkServer: c.BarkServer, DefaultKey: c.DefaultKey}
+	n.Recipients = make([]*Recipient, 0, len(c.Recipients))
+	for _, r := range c.Recipients {
+		if r == nil {
+			continue
+		}
+		cp := *r
+		n.Recipients = append(n.Recipients, &cp)
+	}
 	n.Tasks = make([]*Task, 0, len(c.Tasks))
 	for _, t := range c.Tasks {
 		if t == nil {
@@ -159,7 +181,12 @@ type Store struct {
 
 func NewStore(path string) *Store {
 	s := &Store{path: path}
-	s.cfg = Config{BarkServer: defaultServer, Tasks: []*Task{}, History: []History{}}
+	s.cfg = Config{
+		BarkServer: defaultServer,
+		Recipients: []*Recipient{},
+		Tasks:      []*Task{},
+		History:    []History{},
+	}
 	if err := s.load(); err != nil {
 		logf("读取配置失败，使用默认配置：%v", err)
 	}
@@ -189,12 +216,38 @@ func (s *Store) load() error {
 	if c.History == nil {
 		c.History = []History{}
 	}
+	if c.Recipients == nil {
+		c.Recipients = []*Recipient{}
+	}
+	migrated := false
+	// 老版本只有一组全局地址 + Key，升级时把它变成本地设备列表里的第一台
+	if len(c.Recipients) == 0 && (strings.TrimSpace(c.DefaultKey) != "" || normalizeServer(c.BarkServer) != defaultServer) {
+		c.Recipients = append(c.Recipients, &Recipient{
+			ID:      "r1",
+			Name:    "我的 iPhone",
+			Server:  c.BarkServer,
+			Key:     c.DefaultKey,
+			Created: time.Now().Format(tsLayout),
+		})
+		migrated = true
+	}
+	for _, r := range c.Recipients {
+		if r != nil {
+			r.normalize()
+		}
+	}
 	for _, t := range c.Tasks {
 		if t != nil {
 			t.normalize()
 		}
 	}
 	s.cfg = c
+	if migrated {
+		logf("检测到旧版单一地址配置，已转换为接收设备列表")
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.saveLocked()
+	}
 	return nil
 }
 
@@ -240,4 +293,53 @@ func addHistory(c *Config, h History) {
 	if len(c.History) > historyLimit {
 		c.History = c.History[:historyLimit]
 	}
+}
+
+func (r *Recipient) normalize() {
+	r.ID = strings.TrimSpace(r.ID)
+	r.Name = trimLimit(r.Name, 30)
+	if r.Name == "" {
+		r.Name = "未命名设备"
+	}
+	r.Server = normalizeServer(r.Server)
+	r.Key = strings.TrimSpace(r.Key)
+	if r.Created == "" {
+		r.Created = time.Now().Format(tsLayout)
+	}
+}
+
+func findRecipient(c *Config, id string) *Recipient {
+	if strings.TrimSpace(id) == "" {
+		return nil
+	}
+	for _, r := range c.Recipients {
+		if r != nil && r.ID == id {
+			return r
+		}
+	}
+	return nil
+}
+
+// resolveTarget 决定这次推送到底发给谁：
+// 任务选中的设备 > 任务里单独填的地址/Key > 设备列表第一台 > 全局默认。
+func resolveTarget(c *Config, t *Task) (server, key, name string) {
+	if r := findRecipient(c, t.RecipientID); r != nil {
+		return r.Server, r.Key, r.Name
+	}
+	if strings.TrimSpace(t.Server) != "" || strings.TrimSpace(t.Key) != "" {
+		s := t.Server
+		if strings.TrimSpace(s) == "" {
+			s = c.BarkServer
+		}
+		k := t.Key
+		if strings.TrimSpace(k) == "" {
+			k = c.DefaultKey
+		}
+		return s, k, "自定义地址"
+	}
+	if len(c.Recipients) > 0 && c.Recipients[0] != nil {
+		r := c.Recipients[0]
+		return r.Server, r.Key, r.Name
+	}
+	return c.BarkServer, c.DefaultKey, "默认地址"
 }

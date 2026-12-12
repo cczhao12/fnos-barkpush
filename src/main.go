@@ -23,7 +23,7 @@ const (
 )
 
 var (
-	buildVersion = "2.0.0"
+	buildVersion = "2.1.0"
 	logMu        sync.Mutex
 	logFile      *os.File
 )
@@ -108,6 +108,10 @@ func (a *App) tick(now time.Time) {
 		if !ok {
 			continue
 		}
+		// 任务是在这个时间点之后才建好的，就不为它补推这一轮
+		if created, has := parseDateTime(t.Created); has && created.After(prev) {
+			continue
+		}
 		if last, has := parseDateTime(t.LastRun); has && !last.Before(prev) {
 			continue
 		}
@@ -146,14 +150,7 @@ func (a *App) runTask(t *Task, reason string) (bool, string) {
 	})
 
 	cfg := a.store.View()
-	server := t.Server
-	if server == "" {
-		server = cfg.BarkServer
-	}
-	key := t.Key
-	if key == "" {
-		key = cfg.DefaultKey
-	}
+	server, key, recipientName := resolveTarget(&cfg, t)
 	title := renderTemplate(t.Title)
 	if title == "" {
 		title = "Bark 定时推送"
@@ -184,14 +181,15 @@ func (a *App) runTask(t *Task, reason string) (bool, string) {
 			body = string([]rune(body)[:200])
 		}
 		addHistory(c, History{
-			Time:    stamp,
-			Task:    t.Name,
-			Title:   title,
-			Body:    body,
-			Level:   t.Level,
-			OK:      ok,
-			Message: msg,
-			Reason:  reason,
+			Time:      stamp,
+			Task:      t.Name,
+			Title:     title,
+			Body:      body,
+			Level:     t.Level,
+			Recipient: recipientName,
+			OK:        ok,
+			Message:   msg,
+			Reason:    reason,
 		})
 	})
 	logf("推送[%s] %s -> %s", reason, t.Name, msg)

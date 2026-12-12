@@ -1,27 +1,53 @@
-/* Bark 定时推送 · 前端逻辑 */
+/* Bark 定时推送 · 界面逻辑 */
 (function () {
   "use strict";
 
-  var state = { tasks: [], history: [], bark_server: "", default_key: "" };
+  var state = { version: "", now: "", recipients: [], tasks: [], history: [] };
   var editingId = null;
+  var editingRecipId = null;
   var schedType = "daily";
-  var levelMap = {
+  var collapsed = loadCollapsed();
+
+  var LEVELS = {
     active: "时效性通知",
     timeSensitive: "重要警告",
     passive: "静默通知",
     critical: "紧急通知"
   };
+  var WEEK = ["一", "二", "三", "四", "五", "六", "日"];
 
-  var $ = function (id) { return document.getElementById(id); };
+  var BUCKETS = [
+    { key: "day", title: "一天内", hint: "24 小时内要发的" },
+    { key: "week", title: "一周内", hint: "1 到 7 天" },
+    { key: "month", title: "一个月内", hint: "7 到 30 天" },
+    { key: "year", title: "一年内", hint: "30 到 365 天" },
+    { key: "later", title: "一年以上", hint: "更久以后" },
+    { key: "paused", title: "已暂停", hint: "不会推送，直到重新启用" },
+    { key: "unscheduled", title: "未排程", hint: "时间已过或还没设好" }
+  ];
+
+  function $(id) { return document.getElementById(id); }
+
+  function esc(s) {
+    return String(s == null ? "" : s)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
 
   function api(path, method, body) {
-    var opt = {
-      method: method || "GET",
-      headers: { "Content-Type": "application/json" }
-    };
-    if (body) opt.body = JSON.stringify(body);
+    var opt = { method: method || "GET", headers: {} };
+    if (body !== undefined) {
+      opt.headers["Content-Type"] = "application/json";
+      opt.body = JSON.stringify(body);
+    }
     return fetch(path, opt).then(function (r) {
-      return r.json().catch(function () { return { ok: false, error: "服务返回异常" }; });
+      return r.json().catch(function () { return {}; }).then(function (d) {
+        if (!r.ok && d && !d.error) d.error = "HTTP " + r.status;
+        return d;
+      });
     });
   }
 
@@ -34,94 +60,216 @@
     toastTimer = setTimeout(function () { el.className = "toast"; }, 2600);
   }
 
-  function esc(s) {
-    return String(s == null ? "" : s)
-      .replace(/&/g, "&amp;").replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  /* ---------------- 时间处理 ---------------- */
+  function parseLocal(s) {
+    if (!s) return null;
+    var d = new Date(String(s).replace(" ", "T"));
+    return isNaN(d.getTime()) ? null : d;
+  }
+
+  function hhmm(d) {
+    return ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2);
+  }
+
+  function dayDiff(d) {
+    var now = new Date();
+    var a = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    var b = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+    return Math.round((b - a) / 86400000);
+  }
+
+  function fmtWhen(s) {
+    var d = parseLocal(s);
+    if (!d) return "";
+    var diff = dayDiff(d);
+    if (diff === 0) return "今天 " + hhmm(d);
+    if (diff === 1) return "明天 " + hhmm(d);
+    if (diff === 2) return "后天 " + hhmm(d);
+    if (diff > 2 && diff < 7) return "周" + WEEK[(d.getDay() + 6) % 7] + " " + hhmm(d);
+    return (d.getMonth() + 1) + "-" + ("0" + d.getDate()).slice(-2) + " " + hhmm(d);
+  }
+
+  function fmtShort(s) {
+    return String(s || "").slice(5, 16);
+  }
+
+  function scheduleText(t) {
+    var s = t.schedule || {};
+    if (s.type === "weekly") {
+      var days = (s.weekdays || []).map(function (d) { return "周" + WEEK[d]; }).join("、");
+      return (days || "每周") + " " + (s.time || "");
+    }
+    if (s.type === "once") return "仅一次 " + String(s.datetime || "").slice(5, 16);
+    if (s.type === "interval") return "每 " + (s.minutes || 60) + " 分钟";
+    return "每天 " + (s.time || "09:00");
+  }
+
+  function bucketOf(t) {
+    if (!t.enabled) return "paused";
+    var d = parseLocal(t.next_run);
+    if (!d) return "unscheduled";
+    var ms = d.getTime() - Date.now();
+    if (ms <= 24 * 3600 * 1000) return "day";
+    if (ms <= 7 * 24 * 3600 * 1000) return "week";
+    if (ms <= 30 * 24 * 3600 * 1000) return "month";
+    if (ms <= 365 * 24 * 3600 * 1000) return "year";
+    return "later";
+  }
+
+  function loadCollapsed() {
+    try {
+      var raw = localStorage.getItem("barkpush.collapsed");
+      return raw ? JSON.parse(raw) : [];
+    } catch (e) { return []; }
+  }
+
+  function saveCollapsed() {
+    try { localStorage.setItem("barkpush.collapsed", JSON.stringify(collapsed)); } catch (e) {}
   }
 
   /* ---------------- 渲染 ---------------- */
-  function schedText(t) {
-    var s = t.schedule || {};
-    var time = s.time || "09:00";
-    if (s.type === "once") {
-      return "仅一次 · " + (s.datetime || "未设置").replace("T", " ");
-    }
-    if (s.type === "interval") {
-      return "每 " + (s.minutes || 60) + " 分钟";
-    }
-    if (s.type === "weekly") {
-      var names = ["一", "二", "三", "四", "五", "六", "日"];
-      var days = (s.weekdays || []).map(function (d) { return "周" + names[d]; });
-      return (days.length ? days.join(" ") : "未选星期") + " · " + time;
-    }
-    return "每天 · " + time;
+  function render() {
+    $("version").textContent = "v" + (state.version || "—");
+    renderRecipients();
+    renderTasks();
+    renderHistory();
   }
 
-  function render() {
-    $("version").textContent = "v" + (state.version || "1.0.0");
-    $("serverInput").value = state.bark_server || "";
-    $("keyInput").value = state.default_key || "";
+  function maskKey(k) {
+    if (!k) return "未填 Key";
+    if (k.length <= 6) return "Key " + k;
+    return "Key ····" + k.slice(-4);
+  }
 
-    var list = state.tasks || [];
-    $("taskHint").textContent = list.length
-      ? "共 " + list.length + " 个任务，开启后到点自动推送"
-      : "还没任务，点右侧按钮创建第一条定时推送";
+  function hostOf(s) {
+    return String(s || "").replace(/^https?:\/\//, "").replace(/\/$/, "");
+  }
 
-    var box = $("taskList");
+  function renderRecipients() {
+    var list = state.recipients || [];
+    var box = $("recList");
     if (!list.length) {
-      box.innerHTML = '<div class="empty"><b>暂无推送任务</b>新建一个任务，设定时间与内容，剩下的交给它</div>';
-    } else {
-      box.innerHTML = list.map(function (t) {
-        var badge = "";
-        if (t.last_result) {
-          badge = '<span class="badge ' + (t.last_result_ok ? "ok" : "fail") + '">' +
-            esc(t.last_result.length > 26 ? t.last_result.slice(0, 26) + "…" : t.last_result) + "</span>";
-        }
-        var next = t.enabled ? (t.next_run ? "下次 <b>" + esc(t.next_run.slice(5, 16)) + "</b>" : "未排程") : "已暂停";
-        return '' +
-          '<div class="task ' + (t.enabled ? "" : "off") + '" data-level="' + esc(t.level) + '">' +
-            '<div class="task-main">' +
-              '<div class="task-top">' +
-                '<span class="task-name">' + esc(t.name) + "</span>" +
-                '<span class="badge">' + esc(levelMap[t.level] || "通知") + "</span>" +
-                badge +
-              "</div>" +
-              '<div class="task-meta">' +
-                "<span>" + esc(schedText(t)) + "</span>" +
-                "<span>" + next + "</span>" +
-                (t.last_result && t.last_run ? "<span>上次 <b>" + esc(t.last_run.slice(5, 16)) + "</b></span>" : "") +
-              "</div>" +
-              (t.title || t.body
-                ? '<div class="task-body">' + esc(t.title || "") + (t.body ? " · " + esc(t.body) : "") + "</div>"
-                : "") +
-            "</div>" +
-            '<div class="task-side">' +
-              '<button class="sw ' + (t.enabled ? "on" : "") + '" data-act="toggle" data-id="' + esc(t.id) + '" title="启用/暂停"></button>' +
-              '<div class="act-row">' +
-                '<button class="btn ghost sm" data-act="run" data-id="' + esc(t.id) + '">立即推送</button>' +
-                '<button class="btn ghost sm" data-act="edit" data-id="' + esc(t.id) + '">编辑</button>' +
-                '<button class="btn ghost sm" data-act="del" data-id="' + esc(t.id) + '">删除</button>' +
-              "</div>" +
-            "</div>" +
-          "</div>";
-      }).join("");
+      box.innerHTML =
+        '<div class="empty rec-empty"><b>还没有接收设备</b>先加一台，任务才有地方可发</div>';
+      return;
+    }
+    box.innerHTML = list.map(function (r, i) {
+      return '<div class="rec" data-id="' + esc(r.id) + '">' +
+        '<div class="rec-top">' +
+          '<span class="rec-name">' + esc(r.name) + "</span>" +
+          (i === 0 ? '<span class="tag">默认</span>' : "") +
+        "</div>" +
+        '<div class="rec-sub">' + esc(hostOf(r.server)) + " · " + esc(maskKey(r.key)) + "</div>" +
+        '<div class="rec-acts">' +
+          '<button class="btn ghost sm" data-act="test">测试</button>' +
+          '<button class="btn ghost sm" data-act="edit">编辑</button>' +
+          '<button class="btn ghost sm" data-act="del">删除</button>' +
+        "</div>" +
+      "</div>";
+    }).join("");
+  }
+
+  function taskCard(t) {
+    var badge = "";
+    if (t.last_result) {
+      badge = '<span class="badge ' + (t.last_result_ok ? "ok" : "fail") + '">' +
+        esc(t.last_result.length > 22 ? t.last_result.slice(0, 22) + "…" : t.last_result) + "</span>";
+    }
+    var who = t.recipient_name || "默认地址";
+    return '<div class="task' + (t.enabled ? "" : " off") + '" data-level="' + esc(t.level) + '" data-id="' + esc(t.id) + '">' +
+      '<div class="task-main">' +
+        '<div class="task-top">' +
+          '<span class="task-name">' + esc(t.name) + "</span>" +
+          '<span class="badge">' + esc(LEVELS[t.level] || t.level) + "</span>" +
+          badge +
+        "</div>" +
+        '<div class="task-meta">' +
+          "<span>" + esc(scheduleText(t)) + "</span>" +
+          '<span class="who">发给 <b>' + esc(who) + "</b></span>" +
+          (t.enabled
+            ? (t.next_run ? "<span>下次 <b>" + esc(fmtWhen(t.next_run)) + "</b></span>" : "<span>未排程</span>")
+            : "<span>已暂停</span>") +
+          (t.last_run ? "<span>上次 " + esc(fmtShort(t.last_run)) + "</span>" : "") +
+        "</div>" +
+        (t.title || t.body
+          ? '<div class="task-body">' + esc([t.title, t.body].filter(Boolean).join(" · ")) + "</div>"
+          : "") +
+      "</div>" +
+      '<div class="task-side">' +
+        '<button class="sw ' + (t.enabled ? "on" : "") + '" data-act="toggle" title="启用/暂停"></button>' +
+        '<div class="act-row">' +
+          '<button class="btn ghost sm" data-act="run">立即推送</button>' +
+          '<button class="btn ghost sm" data-act="edit">编辑</button>' +
+          '<button class="btn ghost sm" data-act="del">删除</button>' +
+        "</div>" +
+      "</div>" +
+    "</div>";
+  }
+
+  function renderTasks() {
+    var tasks = (state.tasks || []).slice();
+    var box = $("taskGroups");
+
+    if (!tasks.length) {
+      box.innerHTML = '<div class="empty"><b>还没有任务</b>点右上角「新建任务」，设好时间它就会自己发</div>';
+      $("taskHint").textContent = "按时间远近分组，点开栏目看这一段时间要发什么";
+      return;
     }
 
+    $("taskHint").textContent = "共 " + tasks.length + " 个任务，开启后到点自动推送";
+
+    var buckets = {};
+    BUCKETS.forEach(function (b) { buckets[b.key] = []; });
+    tasks.forEach(function (t) { buckets[bucketOf(t)].push(t); });
+
+    Object.keys(buckets).forEach(function (k) {
+      buckets[k].sort(function (a, b) {
+        var da = parseLocal(a.next_run);
+        var db = parseLocal(b.next_run);
+        if (da && db) return da - db;
+        if (da) return -1;
+        if (db) return 1;
+        return String(a.created || "").localeCompare(String(b.created || ""));
+      });
+    });
+
+    box.innerHTML = BUCKETS.map(function (b) {
+      var items = buckets[b.key];
+      // 「一年以上」「已暂停」「未排程」没内容时不占版面
+      if (!items.length && (b.key === "paused" || b.key === "unscheduled" || b.key === "later")) return "";
+      var isClosed = collapsed.indexOf(b.key) >= 0;
+      return '<section class="group' + (isClosed ? " closed" : "") + '" data-key="' + b.key + '">' +
+        '<button class="group-head" data-key="' + b.key + '" aria-expanded="' + (!isClosed) + '">' +
+          '<span class="caret">▾</span>' +
+          '<span class="g-title">' + b.title + "</span>" +
+          '<span class="g-count">' + items.length + "</span>" +
+          '<span class="g-hint">' + b.hint + "</span>" +
+        "</button>" +
+        '<div class="group-body">' +
+          (items.length
+            ? items.map(taskCard).join("")
+            : '<div class="g-empty">这段时间没有要推送的任务</div>') +
+        "</div>" +
+      "</section>";
+    }).join("");
+  }
+
+  function renderHistory() {
     var hist = state.history || [];
-    var hbox = $("historyList");
+    var box = $("historyList");
     if (!hist.length) {
-      hbox.innerHTML = '<div class="empty" style="border:none;padding:22px 8px">还没有推送记录</div>';
-    } else {
-      hbox.innerHTML = hist.map(function (h) {
-        return '<div class="hitem">' +
-          '<span class="dot ' + (h.ok ? "" : "fail") + '"></span>' +
-          '<span class="t">' + esc((h.time || "").slice(5, 16)) + "</span>" +
-          '<span class="n">' + esc(h.task || "") + "</span>" +
-          '<span class="m">' + esc(h.message || "") + "</span>" +
-        "</div>";
-      }).join("");
+      box.innerHTML = '<div class="empty" style="border:none;padding:22px 8px">还没有推送记录</div>';
+      return;
     }
+    box.innerHTML = hist.map(function (h) {
+      return '<div class="hitem">' +
+        '<span class="dot ' + (h.ok ? "" : "fail") + '"></span>' +
+        '<span class="t">' + esc(fmtShort(h.time)) + "</span>" +
+        '<span class="n">' + esc(h.task || "") + "</span>" +
+        (h.recipient ? '<span class="who">→ ' + esc(h.recipient) + "</span>" : "") +
+        '<span class="m">' + esc(h.message || "") + "</span>" +
+      "</div>";
+    }).join("");
   }
 
   function reload() {
@@ -140,7 +288,7 @@
     });
   }
 
-  /* ---------------- 弹窗 ---------------- */
+  /* ---------------- 任务弹窗 ---------------- */
   function setSched(type) {
     schedType = type;
     Array.prototype.forEach.call($("segType").children, function (b) {
@@ -160,6 +308,28 @@
     });
   }
 
+  function fillRecipientOptions(selectedId) {
+    var sel = $("fRecipient");
+    var list = state.recipients || [];
+    var html = "";
+    if (!list.length) {
+      html = '<option value="">还没添加设备</option>';
+    } else {
+      html = list.map(function (r) {
+        return '<option value="' + esc(r.id) + '">' + esc(r.name) + "</option>";
+      }).join("");
+      html += '<option value="">不指定（用第一台设备）</option>';
+    }
+    sel.innerHTML = html;
+    if (selectedId) {
+      sel.value = selectedId;
+      if (sel.value !== selectedId) sel.value = list.length ? list[0].id : "";
+    }
+    $("recipientHint").textContent = list.length
+      ? "下拉里都是已保存的设备，换 Key 只要改设备那一条"
+      : "在右侧「接收设备」里添加设备后，这里就能直接选";
+  }
+
   function openModal(task) {
     editingId = task ? task.id : null;
     $("modalTitle").textContent = task ? "编辑任务" : "新建任务";
@@ -173,6 +343,9 @@
     $("fGroup").value = task ? task.group : "";
     $("fSound").value = task ? task.sound : "";
     $("fEnabled").checked = task ? !!task.enabled : true;
+
+    var list = state.recipients || [];
+    fillRecipientOptions(task ? task.recipient_id : (list.length ? list[0].id : ""));
 
     setLevel(task ? task.level : "active");
 
@@ -206,6 +379,11 @@
     var name = $("fName").value.trim();
     if (!name) { $("formErr").textContent = "请填写任务名称"; return null; }
 
+    if (!(state.recipients || []).length) {
+      $("formErr").textContent = "先到右侧添加一台接收设备";
+      return null;
+    }
+
     var schedule = { type: schedType, time: "09:00", weekdays: [], datetime: "", minutes: 60, start: "" };
 
     if (schedType === "daily") {
@@ -229,6 +407,7 @@
     return {
       name: name,
       enabled: $("fEnabled").checked,
+      recipient_id: $("fRecipient").value || "",
       server: $("fServer").value.trim(),
       key: $("fKey").value.trim(),
       title: $("fTitle").value.trim(),
@@ -240,11 +419,59 @@
     };
   }
 
+  /* ---------------- 设备弹窗 ---------------- */
+  function openRecip(rec) {
+    editingRecipId = rec ? rec.id : null;
+    $("rTitle").textContent = rec ? "编辑设备" : "添加设备";
+    $("rErr").textContent = "";
+    $("rName").value = rec ? rec.name : "";
+    $("rServer").value = rec ? rec.server : "https://api.day.app";
+    $("rKey").value = rec ? rec.key : "";
+    $("rmask").classList.add("show");
+  }
+
+  function closeRecip() {
+    $("rmask").classList.remove("show");
+    editingRecipId = null;
+  }
+
+  function saveRecip() {
+    var name = $("rName").value.trim();
+    var key = $("rKey").value.trim();
+    if (!name) { $("rErr").textContent = "给这台设备起个名字"; return; }
+    if (!key) { $("rErr").textContent = "Key 不能为空，去 Bark App 首页复制"; return; }
+
+    var payload = { name: name, server: $("rServer").value.trim(), key: key };
+    var editing = editingRecipId;
+    var req = editing
+      ? api("/api/recipients/" + encodeURIComponent(editing), "POST", payload)
+      : api("/api/recipients", "POST", payload);
+
+    $("rSave").disabled = true;
+    req.then(function (d) {
+      $("rSave").disabled = false;
+      if (!d.ok) { $("rErr").textContent = d.error || "保存失败"; return; }
+      state = d.state;
+      render();
+      closeRecip();
+      toast(editing ? "设备已更新" : "设备已添加");
+    }).catch(function () {
+      $("rSave").disabled = false;
+      $("rErr").textContent = "保存失败，请重试";
+    });
+  }
+
   /* ---------------- 事件 ---------------- */
   $("btnNew").addEventListener("click", function () { openModal(null); });
   $("btnClose").addEventListener("click", closeModal);
   $("btnCancel").addEventListener("click", closeModal);
   $("mask").addEventListener("click", function (e) { if (e.target === $("mask")) closeModal(); });
+
+  $("btnAddRecip").addEventListener("click", function () { openRecip(null); });
+  $("rClose").addEventListener("click", closeRecip);
+  $("rCancel").addEventListener("click", closeRecip);
+  $("rmask").addEventListener("click", function (e) { if (e.target === $("rmask")) closeRecip(); });
+  $("rSave").addEventListener("click", saveRecip);
 
   $("segType").addEventListener("click", function (e) {
     var b = e.target.closest("button[data-type]");
@@ -266,6 +493,7 @@
     if (!payload) return;
     var btn = $("btnSaveTask");
     btn.disabled = true;
+    var isEdit = !!editingId;
     var req = editingId
       ? api("/api/tasks/" + encodeURIComponent(editingId), "POST", payload)
       : api("/api/tasks", "POST", payload);
@@ -275,19 +503,35 @@
       state = d.state;
       render();
       closeModal();
-      toast(editingId ? "任务已更新" : "任务已创建");
+      toast(isEdit ? "任务已更新" : "任务已创建");
     }).catch(function () {
       btn.disabled = false;
       $("formErr").textContent = "保存失败，请重试";
     });
   });
 
-  $("taskList").addEventListener("click", function (e) {
+  // 分组折叠 + 任务卡操作
+  $("taskGroups").addEventListener("click", function (e) {
+    var head = e.target.closest(".group-head");
+    if (head) {
+      var key = head.dataset.key;
+      var idx = collapsed.indexOf(key);
+      if (idx >= 0) collapsed.splice(idx, 1);
+      else collapsed.push(key);
+      saveCollapsed();
+      head.parentNode.classList.toggle("closed", collapsed.indexOf(key) >= 0);
+      head.setAttribute("aria-expanded", collapsed.indexOf(key) < 0);
+      return;
+    }
+
     var b = e.target.closest("[data-act]");
     if (!b) return;
-    var id = b.dataset.id;
+    var card = b.closest(".task");
+    if (!card) return;
+    var id = card.dataset.id;
     var act = b.dataset.act;
     var task = (state.tasks || []).filter(function (t) { return t.id === id; })[0];
+    if (!task) return;
 
     if (act === "toggle") {
       api("/api/tasks/" + encodeURIComponent(id), "POST", { enabled: !task.enabled })
@@ -298,7 +542,7 @@
       api("/api/run/" + encodeURIComponent(id), "POST", {}).then(function (d) {
         if (d.state) { state = d.state; render(); }
         toast(d.ok ? "已推送：" + (d.message || "成功") : "推送失败：" + (d.message || ""), !d.ok);
-      });
+      }).catch(function () { b.disabled = false; b.textContent = "立即推送"; });
     } else if (act === "edit") {
       openModal(task);
     } else if (act === "del") {
@@ -309,39 +553,32 @@
     }
   });
 
-  $("btnSaveSettings").addEventListener("click", function () {
-    var btn = this;
-    btn.disabled = true;
-    api("/api/settings", "POST", {
-      bark_server: $("serverInput").value.trim(),
-      default_key: $("keyInput").value.trim()
-    }).then(function (d) {
-      btn.disabled = false;
-      if (d.ok) { state = d.state; render(); toast("设置已保存"); }
-      else toast(d.error || "保存失败", true);
-    }).catch(function () { btn.disabled = false; toast("保存失败", true); });
-  });
+  // 设备列表操作
+  $("recList").addEventListener("click", function (e) {
+    var b = e.target.closest("[data-act]");
+    if (!b) return;
+    var row = b.closest(".rec");
+    if (!row) return;
+    var id = row.dataset.id;
+    var rec = (state.recipients || []).filter(function (r) { return r.id === id; })[0];
+    if (!rec) return;
 
-  $("btnTest").addEventListener("click", function () {
-    var btn = this;
-    btn.disabled = true;
-    btn.textContent = "发送中";
-    api("/api/test", "POST", {
-      server: $("serverInput").value.trim(),
-      key: $("keyInput").value.trim(),
-      title: "Bark 定时推送 · 测试",
-      body: "如果你看到这条消息，说明 NAS 已经能推送到手机了。",
-      level: "active"
-    }).then(function (d) {
-      btn.disabled = false;
-      btn.textContent = "测试推送";
-      if (d.state) { state = d.state; render(); }
-      toast(d.ok ? "测试消息已发送，请看手机" : "发送失败：" + (d.message || ""), !d.ok);
-    }).catch(function () {
-      btn.disabled = false;
-      btn.textContent = "测试推送";
-      toast("发送失败", true);
-    });
+    if (b.dataset.act === "test") {
+      b.disabled = true;
+      b.textContent = "发送中";
+      api("/api/recipients/" + encodeURIComponent(id) + "/test", "POST", {}).then(function (d) {
+        if (d.state) { state = d.state; render(); }
+        toast(d.ok ? "测试消息已发到「" + rec.name + "」" : "发送失败：" + (d.message || ""), !d.ok);
+      }).catch(function () { b.disabled = false; b.textContent = "测试"; });
+    } else if (b.dataset.act === "edit") {
+      openRecip(rec);
+    } else if (b.dataset.act === "del") {
+      if (!confirm("删除设备「" + rec.name + "」？")) return;
+      api("/api/recipients/" + encodeURIComponent(id), "DELETE", {}).then(function (d) {
+        if (d.ok) { state = d.state; render(); toast("设备已删除"); }
+        else toast(d.error || "删除失败", true);
+      });
+    }
   });
 
   $("btnClear").addEventListener("click", function () {
@@ -351,16 +588,18 @@
   });
 
   document.addEventListener("keydown", function (e) {
-    if (e.key === "Escape" && $("mask").classList.contains("show")) closeModal();
+    if (e.key !== "Escape") return;
+    if ($("mask").classList.contains("show")) closeModal();
+    if ($("rmask").classList.contains("show")) closeRecip();
   });
 
-  /* 每分钟刷新「下次推送」时间 */
+  /* 每分钟刷新一次「下次推送」 */
   setInterval(function () {
-    if (!document.hidden && !$("mask").classList.contains("show")) {
-      api("/api/state").then(function (d) {
-        if (d && !d.error) { state = d; render(); }
-      }).catch(function () {});
-    }
+    if (document.hidden) return;
+    if ($("mask").classList.contains("show") || $("rmask").classList.contains("show")) return;
+    api("/api/state").then(function (d) {
+      if (d && !d.error) { state = d; render(); }
+    }).catch(function () {});
   }, 60000);
 
   reload();
