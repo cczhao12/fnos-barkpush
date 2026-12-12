@@ -16,14 +16,16 @@
   };
   var WEEK = ["一", "二", "三", "四", "五", "六", "日"];
 
+  // 按「任务周期」分组：每天的、每周的、按间隔的、一次性的（再按日期远近切一段）
   var BUCKETS = [
-    { key: "day", title: "一天内", hint: "24 小时内要发的" },
-    { key: "week", title: "一周内", hint: "1 到 7 天" },
-    { key: "month", title: "一个月内", hint: "7 到 30 天" },
-    { key: "year", title: "一年内", hint: "30 到 365 天" },
-    { key: "later", title: "一年以上", hint: "更久以后" },
-    { key: "paused", title: "已暂停", hint: "不会推送，直到重新启用" },
-    { key: "unscheduled", title: "未排程", hint: "时间已过或还没设好" }
+    { key: "daily", title: "每天", hint: "固定时刻，每天都发", sort: "time" },
+    { key: "weekly", title: "每周", hint: "按选中的星期几发", sort: "week" },
+    { key: "interval", title: "按间隔", hint: "每隔一段时间发一次", sort: "next" },
+    { key: "once30", title: "一次性 · 一个月内", hint: "30 天内只发一次", sort: "next" },
+    { key: "once365", title: "一次性 · 一年内", hint: "30 到 365 天之间", sort: "next" },
+    { key: "onceFar", title: "一次性 · 一年以上", hint: "更远的单次提醒", sort: "next", hideEmpty: true },
+    { key: "paused", title: "已暂停", hint: "不会推送，直到重新启用", sort: "next", hideEmpty: true },
+    { key: "unscheduled", title: "未排程", hint: "时间已过或还没设好", sort: "next", hideEmpty: true }
   ];
 
   function $(id) { return document.getElementById(id); }
@@ -86,6 +88,10 @@
     if (diff === 1) return "明天 " + hhmm(d);
     if (diff === 2) return "后天 " + hhmm(d);
     if (diff > 2 && diff < 7) return "周" + WEEK[(d.getDay() + 6) % 7] + " " + hhmm(d);
+    if (diff > 300 || d.getFullYear() !== new Date().getFullYear()) {
+      return d.getFullYear() + "-" + ("0" + (d.getMonth() + 1)).slice(-2) + "-" +
+        ("0" + d.getDate()).slice(-2) + " " + hhmm(d);
+    }
     return (d.getMonth() + 1) + "-" + ("0" + d.getDate()).slice(-2) + " " + hhmm(d);
   }
 
@@ -99,21 +105,41 @@
       var days = (s.weekdays || []).map(function (d) { return "周" + WEEK[d]; }).join("、");
       return (days || "每周") + " " + (s.time || "");
     }
-    if (s.type === "once") return "仅一次 " + String(s.datetime || "").slice(5, 16);
+    if (s.type === "once") {
+      var dt = parseLocal(s.datetime);
+      if (!dt) return "仅一次";
+      var sameYear = dt.getFullYear() === new Date().getFullYear();
+      return "仅一次 " + (sameYear ? String(s.datetime).slice(5, 16) : String(s.datetime).slice(0, 16));
+    }
     if (s.type === "interval") return "每 " + (s.minutes || 60) + " 分钟";
     return "每天 " + (s.time || "09:00");
   }
 
+  function minutesOf(hm) {
+    var p = String(hm || "00:00").split(":");
+    return (parseInt(p[0], 10) || 0) * 60 + (parseInt(p[1], 10) || 0);
+  }
+
+  function nextMs(t) {
+    var d = parseLocal(t.next_run);
+    return d ? d.getTime() : Infinity;
+  }
+
+  // 按任务周期归类；一次性任务再按日期远近分成 一个月内 / 一年内 / 一年以上
   function bucketOf(t) {
     if (!t.enabled) return "paused";
-    var d = parseLocal(t.next_run);
+    var s = t.schedule || {};
+    if (s.type === "daily") return "daily";
+    if (s.type === "weekly") return "weekly";
+    if (s.type === "interval") return "interval";
+
+    var d = parseLocal(s.datetime) || parseLocal(t.next_run);
     if (!d) return "unscheduled";
     var ms = d.getTime() - Date.now();
-    if (ms <= 24 * 3600 * 1000) return "day";
-    if (ms <= 7 * 24 * 3600 * 1000) return "week";
-    if (ms <= 30 * 24 * 3600 * 1000) return "month";
-    if (ms <= 365 * 24 * 3600 * 1000) return "year";
-    return "later";
+    if (ms < 0) return "unscheduled";
+    if (ms <= 30 * 86400000) return "once30";
+    if (ms <= 365 * 86400000) return "once365";
+    return "onceFar";
   }
 
   function loadCollapsed() {
@@ -212,7 +238,7 @@
 
     if (!tasks.length) {
       box.innerHTML = '<div class="empty"><b>还没有任务</b>点右上角「新建任务」，设好时间它就会自己发</div>';
-      $("taskHint").textContent = "按时间远近分组，点开栏目看这一段时间要发什么";
+      $("taskHint").textContent = "按任务周期分组：每天的、每周的、一次性的分开看";
       return;
     }
 
@@ -222,21 +248,34 @@
     BUCKETS.forEach(function (b) { buckets[b.key] = []; });
     tasks.forEach(function (t) { buckets[bucketOf(t)].push(t); });
 
-    Object.keys(buckets).forEach(function (k) {
-      buckets[k].sort(function (a, b) {
-        var da = parseLocal(a.next_run);
-        var db = parseLocal(b.next_run);
-        if (da && db) return da - db;
-        if (da) return -1;
-        if (db) return 1;
+    BUCKETS.forEach(function (cfg) {
+      buckets[cfg.key].sort(function (a, b) {
+        if (cfg.sort === "time") {
+          var dt = minutesOf((a.schedule || {}).time) - minutesOf((b.schedule || {}).time);
+          if (dt) return dt;
+          return nextMs(a) - nextMs(b);
+        }
+        if (cfg.sort === "week") {
+          var wa = (a.schedule && a.schedule.weekdays && a.schedule.weekdays.length)
+            ? Math.min.apply(null, a.schedule.weekdays) : 9;
+          var wb = (b.schedule && b.schedule.weekdays && b.schedule.weekdays.length)
+            ? Math.min.apply(null, b.schedule.weekdays) : 9;
+          if (wa !== wb) return wa - wb;
+          var t2 = minutesOf((a.schedule || {}).time) - minutesOf((b.schedule || {}).time);
+          if (t2) return t2;
+          return nextMs(a) - nextMs(b);
+        }
+        var na = nextMs(a);
+        var nb = nextMs(b);
+        if (na !== nb) return na - nb;
         return String(a.created || "").localeCompare(String(b.created || ""));
       });
     });
 
     box.innerHTML = BUCKETS.map(function (b) {
       var items = buckets[b.key];
-      // 「一年以上」「已暂停」「未排程」没内容时不占版面
-      if (!items.length && (b.key === "paused" || b.key === "unscheduled" || b.key === "later")) return "";
+      // 这几组没内容时不占版面，日常只留每天/每周/按间隔/一次性几栏
+      if (!items.length && b.hideEmpty) return "";
       var isClosed = collapsed.indexOf(b.key) >= 0;
       return '<section class="group' + (isClosed ? " closed" : "") + '" data-key="' + b.key + '">' +
         '<button class="group-head" data-key="' + b.key + '" aria-expanded="' + (!isClosed) + '">' +
