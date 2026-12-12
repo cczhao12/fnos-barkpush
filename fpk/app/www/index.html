@@ -156,11 +156,23 @@
       <div class="field">
         <span>推送时间 <i class="req">*</i></span>
         <div class="seg" id="segType">
+          <button type="button" data-type="countdown">倒计时</button>
           <button type="button" data-type="once" class="on">单次</button>
           <button type="button" data-type="daily">每天</button>
           <button type="button" data-type="weekly">每周</button>
           <button type="button" data-type="monthly">每月</button>
           <button type="button" data-type="interval">按间隔</button>
+        </div>
+
+        <div class="sched hide" id="schedCountdown">
+          <div class="inline">
+            <span>现在起</span>
+            <input id="fHours" type="number" min="0" max="720" step="1" value="1" inputmode="numeric" />
+            <span>小时</span>
+            <input id="fMinutesCd" type="number" min="0" max="59" step="1" value="0" inputmode="numeric" />
+            <span>分钟后推送</span>
+          </div>
+          <em id="cdEta">保存后开始计时，到点推一次，推完自动归到「已终止」</em>
         </div>
 
         <div class="sched" id="schedDaily">

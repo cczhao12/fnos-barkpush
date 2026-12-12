@@ -994,7 +994,8 @@ body.is-locked {
     scrollbar-width: none;
   }
   .seg::-webkit-scrollbar { display: none; }
-  .seg button { flex: 1 0 auto; min-width: 58px; padding: 9px 6px; font-size: 12.5px; touch-action: manipulation; }
+  /* 6 个周期按钮（倒计时/单次/每天/每周/每月/按间隔）在 360 宽也要一屏放得下，别让「按间隔」被切掉 */
+  .seg button { flex: 1 0 auto; min-width: 48px; padding: 9px 3px; font-size: 12px; touch-action: manipulation; }
 
   .weekdays { gap: 5px; }
   .weekdays button { height: 40px; font-size: 13px; }

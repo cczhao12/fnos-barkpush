@@ -415,11 +415,48 @@
     Array.prototype.forEach.call($("segType").children, function (b) {
       b.classList.toggle("on", b.dataset.type === type);
     });
+    $("schedCountdown").classList.toggle("hide", type !== "countdown");
+    if (type === "countdown") updateCdEta();
     $("schedDaily").classList.toggle("hide", type !== "daily");
     $("schedWeekly").classList.toggle("hide", type !== "weekly");
     $("schedMonthly").classList.toggle("hide", type !== "monthly");
     $("schedOnce").classList.toggle("hide", type !== "once");
     $("schedInterval").classList.toggle("hide", type !== "interval");
+  }
+
+  // 倒计时：小时 + 分钟，合计至少 1 分钟；顺手在下面显示"预计 xx 推送"
+  function cdParts() {
+    var h = parseInt($("fHours").value, 10);
+    var m = parseInt($("fMinutesCd").value, 10);
+    if (isNaN(h) || h < 0) h = 0;
+    if (isNaN(m) || m < 0) m = 0;
+    if (h > 720) h = 720;
+    if (m > 59) m = 59;
+    return { hours: h, minutes: m };
+  }
+
+  function cdLabel(hours, minutes) {
+    var out = "";
+    if (hours) out += hours + " 小时";
+    if (minutes) out += (out ? " " : "") + minutes + " 分钟";
+    return out || "0 分钟";
+  }
+
+  function updateCdEta() {
+    var p = cdParts();
+    var box = $("cdEta");
+    if (!box) return;
+    if (p.hours * 60 + p.minutes < 1) {
+      box.textContent = "至少要 1 分钟，填 0 小时 0 分钟是不会推的";
+      return;
+    }
+    var at = new Date(Date.now() + (p.hours * 60 + p.minutes) * 60000);
+    var pad = function (n) { return (n < 10 ? "0" : "") + n; };
+    var sameDay = new Date().toDateString() === at.toDateString();
+    var when = sameDay
+      ? pad(at.getHours()) + ":" + pad(at.getMinutes())
+      : (at.getMonth() + 1) + " 月 " + at.getDate() + " 日 " + pad(at.getHours()) + ":" + pad(at.getMinutes());
+    box.textContent = cdLabel(p.hours, p.minutes) + "后推送，约 " + when + "；到点推一次，推完归到「已终止」";
   }
 
   // 选中「紧急通知」时才弹出音量条，其它级别不弹（iOS 只允许 critical 调音量）
@@ -488,6 +525,9 @@
     $("fTimeM").value = s.time || "09:00";
     $("fDom").value = String(s.dom || 1);
     $("fMinutes").value = s.minutes || 60;
+    $("fHours").value = s.hours || 1;
+    $("fMinutesCd").value = s.type === "countdown" ? (s.minutes || 0) : 0;
+    updateCdEta();
     if (s.datetime) {
       $("fDatetime").value = s.datetime.replace(" ", "T").slice(0, 16);
     } else {
@@ -524,6 +564,7 @@
       return "每周" + (days ? days : "") + " " + schedule.time;
     }
     if (schedule.type === "monthly") return "每月 " + schedule.dom + " 号 " + schedule.time;
+    if (schedule.type === "countdown") return cdLabel(schedule.hours || 0, schedule.minutes || 0) + "后";
     if (schedule.type === "once") return "单次 " + String(schedule.datetime || "").slice(5, 16);
     return "每 " + schedule.minutes + " 分钟";
   }
@@ -556,6 +597,11 @@
     } else if (schedType === "monthly") {
       schedule.time = $("fTimeM").value || "09:00";
       schedule.dom = parseInt($("fDom").value, 10) || 1;
+    } else if (schedType === "countdown") {
+      var cp = cdParts();
+      if (cp.hours * 60 + cp.minutes < 1) { $("formErr").textContent = "倒计时至少要 1 分钟"; return null; }
+      schedule.hours = cp.hours;
+      schedule.minutes = cp.minutes;
     } else if (schedType === "once") {
       var v = $("fDatetime").value;
       if (!v) { $("formErr").textContent = "请选择推送时间"; return null; }
@@ -655,6 +701,8 @@
   });
 
   $("fVolume").addEventListener("input", updateVolumeLabel);
+  $("fHours").addEventListener("input", updateCdEta);
+  $("fMinutesCd").addEventListener("input", updateCdEta);
 
   // 点到音量条外面就收起，值已经跟着滑杆记下了。
   // 用 click（冒泡末端）而不是 pointerdown，避免先收起、布局一变把这一下点击吃掉

@@ -18,8 +18,9 @@ type Schedule struct {
 	Weekdays []int  `json:"weekdays"` // 0=周一 … 6=周日
 	DOM      int    `json:"dom"`      // 仅每月任务：几号（1–31，短月按月末算）
 	Datetime string `json:"datetime"` // 仅单次任务：YYYY-MM-DD HH:MM
-	Minutes  int    `json:"minutes"`  // 间隔任务的分钟数
+	Minutes  int    `json:"minutes"`  // 间隔任务的分钟数；倒计时任务换算成单次前是「分」
 	Start    string `json:"start"`    // 间隔任务的起点
+	Hours    int    `json:"hours"`    // 仅倒计时任务：几小时后（保存时折算成单次）
 }
 
 type Task struct {
@@ -111,6 +112,36 @@ func trimLimit(s string, n int) string {
 }
 
 // normalize 把用户输入收敛到合法范围，防止脏数据把调度算崩。
+// resolveCountdown 把「现在起 N 小时 M 分钟后推一次」折算成绝对时间的单次任务。
+// 早点折算掉，调度器不必多一条分支，进程重启也不会把倒计时从头再数一遍。
+func (t *Task) resolveCountdown(now time.Time) {
+	s := &t.Schedule
+	if s.Type != "countdown" {
+		return
+	}
+	hours, minutes := s.Hours, s.Minutes
+	if hours < 0 {
+		hours = 0
+	}
+	if hours > 720 {
+		hours = 720
+	}
+	if minutes < 0 {
+		minutes = 0
+	}
+	if minutes > 59 {
+		minutes = 59
+	}
+	total := hours*60 + minutes
+	if total < 1 {
+		total = 1
+	}
+	s.Type = "once"
+	s.Datetime = now.Add(time.Duration(total) * time.Minute).Truncate(time.Second).Format("2006-01-02 15:04:05")
+	s.Hours = 0
+	s.Minutes = 0
+}
+
 func (t *Task) normalize() {
 	t.Name = trimLimit(t.Name, 60)
 	if t.Name == "" {

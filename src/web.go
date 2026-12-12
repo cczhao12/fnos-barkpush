@@ -329,6 +329,7 @@ func (a *App) handleAPI(w http.ResponseWriter, r *http.Request) {
 		_, err = a.store.Mutate(func(c *Config) {
 			t := &Task{Enabled: true, Level: "active"}
 			applyMap(t, m)
+			t.resolveCountdown(time.Now())
 			t.normalize()
 			t.ID = newID(*c)
 			t.Created = time.Now().Format(tsLayout)
@@ -367,6 +368,7 @@ func (a *App) handleAPI(w http.ResponseWriter, r *http.Request) {
 			}
 			exists = true
 			applyMap(t, m)
+			t.resolveCountdown(time.Now())
 			t.normalize()
 		})
 		if err != nil {

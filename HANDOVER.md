@@ -189,7 +189,9 @@ barkpush/
   3. `now - prev > 6 小时`（`graceWindow`）→ 标记「错过推送时间，已跳过」，**不补推**（NAS 关机两天再开机，不会一次炸出十几条）。
 - 过闸就 `runTask`。
 
-### 5.2 五种周期的定义（改这里务必补单测）
+### 5.2 周期的定义（改这里务必补单测）
+
+> `countdown`（倒计时）不是独立的调度类型：`Task.resolveCountdown(now)` 在两条保存路径里（新建 / 编辑）把它折算成绝对时间的 `once` 再落盘，调度器、`nextOccurrence` 都不用管它。这样进程重启不会把倒计时从头再数，配置里也永远只有 `once`。
 
 | type | 触发时刻 | 边界 |
 | --- | --- | --- |
@@ -197,6 +199,7 @@ barkpush/
 | `weekly` | 选中星期几的 HH:MM | 一天都没选 → 没有下次（界面会拦住） |
 | `monthly` | 每月 `dom` 号的 HH:MM | `dom` 超过当月天数 → 按当月最后一天（2 月 31 号 = 2 月 28/29 号） |
 | `once` | `datetime` 那一刻 | 过去就永远不触发；定时推完自动 `enabled=false, finished=true` |
+| `countdown` | 保存时一次性折算成 `once`：`now + hours 时 + minutes 分` | 只存在于前端提交那一刻，`resolveCountdown` 折完就把 type 改成 `once`、hours 清零；合计 <1 分钟兜底 1 分钟，小时上限 720 |
 | `interval` | 从 `base` 开始每 `minutes` 分钟 | `base` = schedule.start > created > now；**首次触发在 base 之后一个间隔**，故意不立刻推 |
 
 ### 5.3 一条推送的收件人解析顺序（`resolveTarget`）
@@ -266,7 +269,7 @@ barkpush/
 - **横向溢出**：`.modal-body` 是 `overflow-x: hidden`，`.field/.sched/.mini` 一律 `min-width: 0`，表单控件 `max-width: 100%`；`.weekdays` / `.row-2` / `.inline` 全放开换行。`html, body` 也加了 `overflow-x: hidden`——App 里宁可裁掉也不要出现左右滑条。
 - **禁止放大**：`<meta name="viewport">` 带 `maximum-scale=1`，防止误触捏合把页面放大后一直左右滑。
 - **日期/时间控件在 WebKit 上会忽略宽度**：`input[type=time|datetime-local]` 在 iOS 上带系统「下拉按钮」外观，`width:100%` 不生效，框比容器宽十几像素、右圆角被裁。修法是文件末尾 `@supports (-webkit-touch-callout: none)` 里改成 `appearance:none` + 左对齐 + 收回右侧留白；桌面 Chrome 保留原生外观和那颗时钟按钮。改这里记得两种引擎都看一眼。
-- **新建任务的默认周期是「单次」**（`schedType` 初值、`setSched(s.type || "once")`、`#segType` 里 `once` 排第一并带 `class="on"`），三处要一起改，否则新建和编辑会不一致。
+- **新建任务的默认周期是「单次」**（`schedType` 初值、`setSched(s.type || "once")`、`#segType` 里 `once` 带 `class="on"`），三处要一起改，否则新建和编辑会不一致。`#segType` 里 **倒计时排在 `once` 前面、但默认 `on` 仍在 `once` 上**——加按钮时别顺手把 `on` 挪给倒计时（v2.5.4 起是 6 个按钮，手机段 `min-width: 48px` 才在 360 宽放得下）。
 - **遮罩**：`backdrop-filter: blur()` 在 WKWebView 上很贵，已从 `.mask` 移除，只在 `hover: hover` 的设备上保留；手机上整屏大阴影也换成了 `0 -1px 24px`。
 - **触摸态**：`@media (hover: none)` 里把 `.group-head:hover` / `.btn.ghost:hover` 的底色还原，否则 iOS 上点过的元素会一直保持 hover 底色，看起来像卡住。
 - **遮罩**：`backdrop-filter: blur()` 在 WKWebView 上很贵，已从 `.mask` 移除，只在 `hover: hover` 的设备上保留。
@@ -392,6 +395,8 @@ node --check fpk/app/www/app.js
 
 ## 10. 扩展指南：加一种新周期
 
+> 先想想是不是真需要新 `type`：如果它只是「换个方式填一个绝对时间」，照 `countdown` 的做法——前端提交一个伪 type，后端在保存路径里折算成 `once` 并清掉辅助字段，调度器完全不用动，单测也只测折算函数。
+
 按这个顺序改，六处一个都不能漏（以“每年”为例）：
 
 1. `config.go`：`Schedule` 加字段（比如 `Month int`）；`normalize` 的 `switch s.Type` 加上新类型并收敛非法值。
@@ -407,6 +412,7 @@ node --check fpk/app/www/app.js
 
 | 版本 | 要点 |
 | --- | --- |
+| v2.5.4 | 「推送时间」加倒计时（x 小时 y 分钟后推一次），服务端折成单次；手机段 6 个周期按钮收窄到一屏 |
 | v1.0.x | 单文件 Python 版（`http.server` + 调度线程），包 76 KB |
 | v2.0.0 | 重写成 Go（用户要求），五文件结构，包 4.9 MB；修掉空数组 null、推送竞态 |
 | v2.1.0 | 多接收设备（`recipients` 列表 + 每设备测试 + 被引用时禁止删除 + 旧配置自动迁移） |

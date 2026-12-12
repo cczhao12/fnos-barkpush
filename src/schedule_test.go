@@ -158,6 +158,52 @@ func TestMonthlyShortMonth(t *testing.T) {
 	}
 }
 
+func TestResolveCountdown(t *testing.T) {
+	now := mustTime(t, "2026-12-12 11:20:00")
+
+	// 2 小时 30 分后 -> 折算成单次 13:50
+	task := &Task{Schedule: Schedule{Type: "countdown", Hours: 2, Minutes: 30}}
+	task.resolveCountdown(now)
+	task.normalize()
+	if task.Schedule.Type != "once" {
+		t.Fatalf("倒计时应折算成 once，得到 %q", task.Schedule.Type)
+	}
+	if task.Schedule.Datetime != "2026-12-12 13:50:00" {
+		t.Fatalf("倒计时时间算错：%q", task.Schedule.Datetime)
+	}
+	if task.Schedule.Hours != 0 {
+		t.Fatalf("折算后 hours 应清零，得到 %d", task.Schedule.Hours)
+	}
+
+	// 0 小时 0 分钟 -> 至少 1 分钟
+	task = &Task{Schedule: Schedule{Type: "countdown"}}
+	task.resolveCountdown(now)
+	if task.Schedule.Datetime != "2026-12-12 11:21:00" {
+		t.Fatalf("0 倒计时应兜底 1 分钟，得到 %q", task.Schedule.Datetime)
+	}
+
+	// 越界值收敛：1000 小时 90 分 -> 720 小时 59 分
+	task = &Task{Schedule: Schedule{Type: "countdown", Hours: 1000, Minutes: 90}}
+	task.resolveCountdown(now)
+	at, _ := parseDateTime(task.Schedule.Datetime)
+	if at.IsZero() || at.Before(now.Add(719*time.Hour)) {
+		t.Fatalf("越界倒计时应收敛到 720 小时内：%q", task.Schedule.Datetime)
+	}
+
+	// 折算后的任务，下一次触发就是那个时间点
+	next, ok := nextOccurrence(task, now)
+	if !ok || next.Format(tsLayout) != task.Schedule.Datetime {
+		t.Fatalf("倒计时折算后的下次触发不对：%v %v", next, ok)
+	}
+
+	// 非倒计时任务不该被改动
+	task = &Task{Schedule: Schedule{Type: "daily", Time: "08:00"}}
+	task.resolveCountdown(now)
+	if task.Schedule.Type != "daily" || task.Schedule.Datetime != "" {
+		t.Fatalf("resolveCountdown 不该动其它类型：%+v", task.Schedule)
+	}
+}
+
 func TestNormalize(t *testing.T) {
 	task := &Task{
 		Name:     "   ",
