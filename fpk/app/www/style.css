@@ -361,6 +361,10 @@ html, body {
   border-bottom: 1px solid var(--line);
   font-size: 12.5px;
   align-items: flex-start;
+  /* 120 条记录里离屏的那些不必参与布局与绘制：滚动更顺，操作后重排也更快。
+     auto 会记住上一次的实际高度，滚动条不会跳。不支持的引擎忽略这两行，行为不变。 */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 36px;
 }
 
 .hitem:last-child { border-bottom: none; }

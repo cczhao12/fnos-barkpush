@@ -799,16 +799,25 @@
       : api("/api/recipients", "POST", payload);
 
     $("rSave").disabled = true;
+    // 和任务弹窗一样：点下就收面板，不等网络；失败再原样放回（编辑要给回 id，别变成新增）
+    var backRecip = editing ? { id: editing, name: payload.name, server: payload.server, key: payload.key } : payload;
+    closeRecip();
     req.then(function (d) {
       $("rSave").disabled = false;
-      if (!d.ok) { $("rErr").textContent = d.error || "保存失败"; return; }
+      if (!d.ok) {
+        openRecip(backRecip);
+        $("rErr").textContent = d.error || "保存失败";
+        toast(d.error || "保存失败", true);
+        return;
+      }
       state = d.state;
       render();
-      closeRecip();
       toast(editing ? "设备已更新" : "设备已添加");
     }).catch(function () {
       $("rSave").disabled = false;
+      openRecip(backRecip);
       $("rErr").textContent = "保存失败，请重试";
+      toast("保存失败，请重试", true);
     });
   }
 
@@ -1050,8 +1059,33 @@
   });
 
   $("btnClear").addEventListener("click", function () {
+    var btn = $("btnClear");
+    var prev = state.history || [];
+    if (!prev.length) { toast("本来就没有推送记录"); return; }
+
+    // 乐观：列表当场清空、按钮变「已清空」，请求在后台跑；失败再整段放回去
+    state.history = [];
+    renderHistory();
+    btn.disabled = true;
+    btn.textContent = "已清空";
+    toast("已清空 " + prev.length + " 条记录");
+    var restore = function () {
+      btn.disabled = false;
+      btn.textContent = "清空";
+    };
+    setTimeout(restore, 1500);
+
     api("/api/history/clear", "POST", {}).then(function (d) {
-      if (d.ok) { state = d.state; render(); toast("记录已清空"); }
+      if (d.ok) return;
+      state.history = prev;
+      renderHistory();
+      restore();
+      toast(d.error || "清空失败", true);
+    }).catch(function () {
+      state.history = prev;
+      renderHistory();
+      restore();
+      toast("清空失败，请重试", true);
     });
   });
 
