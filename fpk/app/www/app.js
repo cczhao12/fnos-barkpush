@@ -5,7 +5,7 @@
   var state = { version: "", now: "", recipients: [], tasks: [], history: [] };
   var editingId = null;
   var editingRecipId = null;
-  var schedType = "once";
+  var schedType = "countdown";
   var collapsed = loadCollapsed();
 
   /* ---- 视口高度 + 滚动锁 ----
@@ -416,23 +416,139 @@
       b.classList.toggle("on", b.dataset.type === type);
     });
     $("schedCountdown").classList.toggle("hide", type !== "countdown");
-    if (type === "countdown") updateCdEta();
     $("schedDaily").classList.toggle("hide", type !== "daily");
     $("schedWeekly").classList.toggle("hide", type !== "weekly");
     $("schedMonthly").classList.toggle("hide", type !== "monthly");
     $("schedOnce").classList.toggle("hide", type !== "once");
     $("schedInterval").classList.toggle("hide", type !== "interval");
+    // 必须在面板显示之后放位置：藏起来时 scrollTop 会被夹成 0
+    refreshPicks();
+    if (type === "countdown") updateCdEta();
+    if (type === "interval") updateIvEta();
   }
 
-  // 倒计时：小时 + 分钟，合计至少 1 分钟；顺手在下面显示"预计 xx 推送"
-  function cdParts() {
-    var h = parseInt($("fHours").value, 10);
-    var m = parseInt($("fMinutesCd").value, 10);
-    if (isNaN(h) || h < 0) h = 0;
-    if (isNaN(m) || m < 0) m = 0;
-    if (h > 720) h = 720;
-    if (m > 59) m = 59;
-    return { hours: h, minutes: m };
+  /* ---------- 时 / 分轮盘（每天·每周·每月·倒计时·按间隔共用一套外观） ----------
+     两列纵向滚动，中间那行是选中值；点任意一行直接滚过去，滚动手感交给 scroll-snap。 */
+  var WHEEL_ITEM = 36;
+  var picks = {};
+
+  function padNum(n) { return (n < 10 ? "0" : "") + n; }
+
+  function makeWheelCol(max, cap, pad, start) {
+    var col = document.createElement("div");
+    col.className = "wheel-col";
+    var wheel = document.createElement("div");
+    wheel.className = "wheel";
+    var html = '<div class="wheel-pad"></div>';
+    for (var v = 0; v <= max; v++) {
+      html += '<button type="button" class="wheel-item" data-v="' + v + '">' + (pad ? padNum(v) : String(v)) + "</button>";
+    }
+    html += '<div class="wheel-pad"></div>';
+    wheel.innerHTML = html;
+    var capEl = document.createElement("span");
+    capEl.className = "wheel-cap";
+    capEl.textContent = cap;
+    col.appendChild(wheel);
+    col.appendChild(capEl);
+    return { col: col, wheel: wheel };
+  }
+
+  function markWheel(wheel, v) {
+    var items = wheel.querySelectorAll(".wheel-item");
+    for (var i = 0; i < items.length; i++) {
+      items[i].classList.toggle("on", Number(items[i].dataset.v) === v);
+    }
+  }
+
+  function setWheel(wheel, v, smooth) {
+    var top = v * WHEEL_ITEM;
+    if (smooth) { wheel.scrollTo({ top: top, behavior: "smooth" }); return; }
+    // 面板刚由 display:none 变可见时 scrollHeight 还是 0，直接赋 scrollTop 会被夹成 0；
+    // 先读一次 scrollHeight 强制回流，再把位置放上去
+    void wheel.scrollHeight;
+    wheel.scrollTop = top;
+  }
+
+  // opt: { hMax, hCap, mCap, onChange }
+  function makePick(host, opt) {
+    host.classList.add("pick");
+    host.innerHTML = "";
+    var h = makeWheelCol(opt.hMax, opt.hCap, false);
+    var m = makeWheelCol(59, opt.mCap, true);
+    host.appendChild(h.col);
+    host.appendChild(m.col);
+
+    var p = { h: 0, m: 0, hMax: opt.hMax, onChange: opt.onChange, hw: h.wheel, mw: m.wheel };
+
+    function clamp(v, max) { return v < 0 ? 0 : v > max ? max : v; }
+    function read() {
+      // 面板被切走时浏览器会把 scrollTop 清 0 并触发 scroll，这时的 0 不是用户选的值
+      if (!p.hw.offsetParent || !p.mw.offsetParent) return;
+      p.h = clamp(Math.round(p.hw.scrollTop / WHEEL_ITEM), p.hMax);
+      p.m = clamp(Math.round(p.mw.scrollTop / WHEEL_ITEM), 59);
+      markWheel(p.hw, p.h);
+      markWheel(p.mw, p.m);
+      if (p.onChange) p.onChange(p);
+    }
+    [p.hw, p.mw].forEach(function (w) {
+      var t;
+      w.addEventListener("scroll", function () {
+        clearTimeout(t);
+        t = setTimeout(read, 70);
+      }, { passive: true });
+      w.addEventListener("click", function (e) {
+        var b = e.target && e.target.closest ? e.target.closest(".wheel-item") : null;
+        if (!b) return;
+        setWheel(w, Number(b.dataset.v), true);
+      });
+    });
+
+    p.set = function (hh, mm) {
+      p.h = clamp(hh || 0, p.hMax);
+      p.m = clamp(mm || 0, 59);
+      p.restore();
+    };
+    // 面板从 display:none 变可见后，scrollTop 会被浏览器清 0，必须按记下的值再放一次
+    p.restore = function () {
+      setWheel(p.hw, p.h, false);
+      setWheel(p.mw, p.m, false);
+      markWheel(p.hw, p.h);
+      markWheel(p.mw, p.m);
+    };
+    p.hhmm = function () { return padNum(p.h) + ":" + padNum(p.m); };
+    return p;
+  }
+
+  function setPickTime(p, hhmm) {
+    var parts = String(hhmm || "").split(":");
+    var h = parseInt(parts[0], 10);
+    var m = parseInt(parts[1], 10);
+    p.set(isNaN(h) ? 9 : h, isNaN(m) ? 0 : m);
+  }
+
+  function initPicks() {
+    picks.time = makePick($("fTime"), { hMax: 23, hCap: "时", mCap: "分" });
+    picks.timeW = makePick($("fTimeW"), { hMax: 23, hCap: "时", mCap: "分" });
+    picks.timeM = makePick($("fTimeM"), { hMax: 23, hCap: "时", mCap: "分" });
+    picks.cd = makePick($("fCountdown"), { hMax: 72, hCap: "小时", mCap: "分钟", onChange: updateCdEta });
+    picks.iv = makePick($("fInterval"), { hMax: 168, hCap: "小时", mCap: "分钟", onChange: updateIvEta });
+  }
+
+  function refreshPicks() {
+    ["time", "timeW", "timeM", "cd", "iv"].forEach(function (k) {
+      if (picks[k]) picks[k].restore();
+    });
+  }
+
+  function cdParts() { return { hours: picks.cd.h, minutes: picks.cd.m }; }
+
+  function updateIvEta() {
+    var box = $("ivEta");
+    if (!box) return;
+    var total = picks.iv.h * 60 + picks.iv.m;
+    box.textContent = total < 1
+      ? "至少要 1 分钟，0 小时 0 分钟是推不起来的"
+      : "每 " + cdLabel(picks.iv.h, picks.iv.m) + "推送一次（共 " + total + " 分钟），从保存时刻开始算";
   }
 
   function cdLabel(hours, minutes) {
@@ -443,6 +559,7 @@
   }
 
   function updateCdEta() {
+    if (!picks.cd) return;
     var p = cdParts();
     var box = $("cdEta");
     if (!box) return;
@@ -519,14 +636,15 @@
     setLevel(task ? task.level : "active");
 
     var s = (task && task.schedule) || {};
-    setSched(s.type || "once");
-    $("fTime").value = s.time || "09:00";
-    $("fTimeW").value = s.time || "09:00";
-    $("fTimeM").value = s.time || "09:00";
+    setSched(s.type || "countdown");
+    setPickTime(picks.time, s.time || "09:00");
+    setPickTime(picks.timeW, s.time || "09:00");
+    setPickTime(picks.timeM, s.time || "09:00");
     $("fDom").value = String(s.dom || 1);
-    $("fMinutes").value = s.minutes || 60;
-    $("fHours").value = s.hours || 1;
-    $("fMinutesCd").value = s.type === "countdown" ? (s.minutes || 0) : 0;
+    var ivTotal = s.type === "interval" && s.minutes > 0 ? s.minutes : 60;
+    picks.iv.set(Math.floor(ivTotal / 60), ivTotal % 60);
+    updateIvEta();
+    picks.cd.set(s.type === "countdown" ? (s.hours || 0) : 1, s.type === "countdown" ? (s.minutes || 0) : 0);
     updateCdEta();
     if (s.datetime) {
       $("fDatetime").value = s.datetime.replace(" ", "T").slice(0, 16);
@@ -545,6 +663,8 @@
     $("mask").classList.add("show");
     modalBody().scrollTop = 0;
     lockScroll();
+    // 轮盘在 display:none 里赋值会被夹成 0，弹窗真正显示出来后再放一次位置
+    refreshPicks();
   }
 
   function updateVolumeLabel() {
@@ -587,15 +707,15 @@
     var schedule = { type: schedType, time: "09:00", weekdays: [], datetime: "", minutes: 60, start: "" };
 
     if (schedType === "daily") {
-      schedule.time = $("fTime").value || "09:00";
+      schedule.time = picks.time.hhmm();
     } else if (schedType === "weekly") {
-      schedule.time = $("fTimeW").value || "09:00";
+      schedule.time = picks.timeW.hhmm();
       Array.prototype.forEach.call($("weekdayBox").children, function (b) {
         if (b.classList.contains("on")) schedule.weekdays.push(Number(b.dataset.d));
       });
       if (!schedule.weekdays.length) { $("formErr").textContent = "请至少选择一天"; return null; }
     } else if (schedType === "monthly") {
-      schedule.time = $("fTimeM").value || "09:00";
+      schedule.time = picks.timeM.hhmm();
       schedule.dom = parseInt($("fDom").value, 10) || 1;
     } else if (schedType === "countdown") {
       var cp = cdParts();
@@ -607,8 +727,8 @@
       if (!v) { $("formErr").textContent = "请选择推送时间"; return null; }
       schedule.datetime = v.replace("T", " ");
     } else {
-      var m = parseInt($("fMinutes").value, 10);
-      if (!m || m < 1) { $("formErr").textContent = "间隔分钟数需大于 0"; return null; }
+      var m = picks.iv.h * 60 + picks.iv.m;
+      if (m < 1) { $("formErr").textContent = "间隔至少要 1 分钟"; return null; }
       schedule.minutes = m;
     }
 
@@ -701,8 +821,7 @@
   });
 
   $("fVolume").addEventListener("input", updateVolumeLabel);
-  $("fHours").addEventListener("input", updateCdEta);
-  $("fMinutesCd").addEventListener("input", updateCdEta);
+
 
   // 点到音量条外面就收起，值已经跟着滑杆记下了。
   // 用 click（冒泡末端）而不是 pointerdown，避免先收起、布局一变把这一下点击吃掉
@@ -852,6 +971,13 @@
   window.addEventListener("resize", syncViewportSoon);
   window.addEventListener("orientationchange", function () { setTimeout(syncViewport, 150); });
   syncViewport();
+
+  initPicks();
+  setPickTime(picks.time, "09:00");
+  setPickTime(picks.timeW, "09:00");
+  setPickTime(picks.timeM, "09:00");
+  picks.cd.set(1, 0);
+  picks.iv.set(1, 0);
 
   reload();
 })();

@@ -156,8 +156,8 @@
       <div class="field">
         <span>推送时间 <i class="req">*</i></span>
         <div class="seg" id="segType">
-          <button type="button" data-type="countdown">倒计时</button>
-          <button type="button" data-type="once" class="on">单次</button>
+          <button type="button" data-type="countdown" class="on">倒计时</button>
+          <button type="button" data-type="once">单次</button>
           <button type="button" data-type="daily">每天</button>
           <button type="button" data-type="weekly">每周</button>
           <button type="button" data-type="monthly">每月</button>
@@ -165,18 +165,12 @@
         </div>
 
         <div class="sched hide" id="schedCountdown">
-          <div class="inline">
-            <span>现在起</span>
-            <input id="fHours" type="number" min="0" max="720" step="1" value="1" inputmode="numeric" />
-            <span>小时</span>
-            <input id="fMinutesCd" type="number" min="0" max="59" step="1" value="0" inputmode="numeric" />
-            <span>分钟后推送</span>
-          </div>
+          <div class="pick" id="fCountdown"></div>
           <em id="cdEta">保存后开始计时，到点推一次，推完自动归到「已终止」</em>
         </div>
 
         <div class="sched" id="schedDaily">
-          <input id="fTime" type="time" value="09:00" />
+          <div class="pick" id="fTime"></div>
           <em>每天到这个时间推送一次</em>
         </div>
 
@@ -190,21 +184,16 @@
             <button type="button" data-d="5">六</button>
             <button type="button" data-d="6">日</button>
           </div>
-          <input id="fTimeW" type="time" value="09:00" />
+          <div class="pick" id="fTimeW"></div>
           <em>选中星期几，在指定时间推送</em>
         </div>
 
         <div class="sched hide" id="schedMonthly">
-          <div class="row-2">
-            <label class="mini">
-              <span>每月几号</span>
-              <select id="fDom"></select>
-            </label>
-            <label class="mini">
-              <span>推送时间</span>
-              <input id="fTimeM" type="time" value="09:00" />
-            </label>
-          </div>
+          <label class="mini">
+            <span>每月几号</span>
+            <select id="fDom"></select>
+          </label>
+          <div class="pick" id="fTimeM"></div>
           <em>选 29–31 号时，遇到没有这一天的月份就按当月最后一天推</em>
         </div>
 
@@ -214,12 +203,8 @@
         </div>
 
         <div class="sched hide" id="schedInterval">
-          <div class="inline">
-            <span>每</span>
-            <input id="fMinutes" type="number" min="1" max="10080" value="60" />
-            <span>分钟推送一次</span>
-          </div>
-          <em>从保存时刻开始计算间隔</em>
+          <div class="pick" id="fInterval"></div>
+          <em id="ivEta">每隔这么久推送一次；从保存时刻开始算</em>
         </div>
       </div>
 

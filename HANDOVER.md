@@ -199,7 +199,7 @@ barkpush/
 | `weekly` | 选中星期几的 HH:MM | 一天都没选 → 没有下次（界面会拦住） |
 | `monthly` | 每月 `dom` 号的 HH:MM | `dom` 超过当月天数 → 按当月最后一天（2 月 31 号 = 2 月 28/29 号） |
 | `once` | `datetime` 那一刻 | 过去就永远不触发；定时推完自动 `enabled=false, finished=true` |
-| `countdown` | 保存时一次性折算成 `once`：`now + hours 时 + minutes 分` | 只存在于前端提交那一刻，`resolveCountdown` 折完就把 type 改成 `once`、hours 清零；合计 <1 分钟兜底 1 分钟，小时上限 720 |
+| `countdown` | 保存时一次性折算成 `once`：`now + hours 时 + minutes 分` | 只存在于前端提交那一刻，`resolveCountdown` 折完就把 type 改成 `once`、hours 清零；合计 <1 分钟兜底 1 分钟，小时上限 720（界面轮盘给到 0–72） |
 | `interval` | 从 `base` 开始每 `minutes` 分钟 | `base` = schedule.start > created > now；**首次触发在 base 之后一个间隔**，故意不立刻推 |
 
 ### 5.3 一条推送的收件人解析顺序（`resolveTarget`）
@@ -269,7 +269,17 @@ barkpush/
 - **横向溢出**：`.modal-body` 是 `overflow-x: hidden`，`.field/.sched/.mini` 一律 `min-width: 0`，表单控件 `max-width: 100%`；`.weekdays` / `.row-2` / `.inline` 全放开换行。`html, body` 也加了 `overflow-x: hidden`——App 里宁可裁掉也不要出现左右滑条。
 - **禁止放大**：`<meta name="viewport">` 带 `maximum-scale=1`，防止误触捏合把页面放大后一直左右滑。
 - **日期/时间控件在 WebKit 上会忽略宽度**：`input[type=time|datetime-local]` 在 iOS 上带系统「下拉按钮」外观，`width:100%` 不生效，框比容器宽十几像素、右圆角被裁。修法是文件末尾 `@supports (-webkit-touch-callout: none)` 里改成 `appearance:none` + 左对齐 + 收回右侧留白；桌面 Chrome 保留原生外观和那颗时钟按钮。改这里记得两种引擎都看一眼。
-- **新建任务的默认周期是「单次」**（`schedType` 初值、`setSched(s.type || "once")`、`#segType` 里 `once` 带 `class="on"`），三处要一起改，否则新建和编辑会不一致。`#segType` 里 **倒计时排在 `once` 前面、但默认 `on` 仍在 `once` 上**——加按钮时别顺手把 `on` 挪给倒计时（v2.5.4 起是 6 个按钮，手机段 `min-width: 48px` 才在 360 宽放得下）。
+- **新建任务的默认周期是「倒计时」**（`schedType` 初值、`setSched(s.type || "countdown")`、`#segType` 里倒计时的按钮带 `class="on"`），三处要一起改，否则新建和编辑会不一致（v2.5.5 之前默认是单次）。`#segType` 现在是 6 个按钮，手机段 `min-width: 48px` 才在 360 宽放得下。
+- **时间轮盘（`.pick` / `.wheel-col` / `.wheel`）**：每天、每周、每月、倒计时、按间隔五处共用 `makePick()`
+  （`app.js`），每列高度固定 180 = 5 行 × 36，`wheel-pad` 上下各 72 让首尾也能居中，
+  `scroll-snap-type: y mandatory` 保证停下时一行正好在中间，选中值 = `round(scrollTop / 36)`。三条必须记住的坑：
+  1. 面板还是 `display:none` 时给 `scrollTop` 赋值会被夹成 0（那一刻 `scrollHeight` 还是 0），
+     所以 `restore()` 只在面板可见后调用：`setSched()` 的五处显隐**全部切换完**再 `refreshPicks()`，
+     `openModal()` 里等 `mask.show` 之后再来一次。顺序写反，界面就会显示 0/00 而状态里其实是 9:00。
+  2. 切走面板时浏览器会把 `scrollTop` 清 0 并触发一次 `scroll`，`read()` 里必须 `if (!wheel.offsetParent) return`，
+     否则切一次面板就把用户选的值写成 0。
+  3. 选中行的底色只能用 `.pick::before`：`::after` 的绘制层级在子元素之上，会把中间那两行数字整块盖掉。
+- 轮盘的单位小字（时/分、小时/分钟）是绝对定位在 `.wheel-col` 底部的，`.pick` 的 `margin-bottom` 就是给它留的位置，调高度记得一起改。
 - **遮罩**：`backdrop-filter: blur()` 在 WKWebView 上很贵，已从 `.mask` 移除，只在 `hover: hover` 的设备上保留；手机上整屏大阴影也换成了 `0 -1px 24px`。
 - **触摸态**：`@media (hover: none)` 里把 `.group-head:hover` / `.btn.ghost:hover` 的底色还原，否则 iOS 上点过的元素会一直保持 hover 底色，看起来像卡住。
 - **遮罩**：`backdrop-filter: blur()` 在 WKWebView 上很贵，已从 `.mask` 移除，只在 `hover: hover` 的设备上保留。
@@ -413,6 +423,7 @@ node --check fpk/app/www/app.js
 | 版本 | 要点 |
 | --- | --- |
 | v2.5.4 | 「推送时间」加倒计时（x 小时 y 分钟后推一次），服务端折成单次；手机段 6 个周期按钮收窄到一屏 |
+| v2.5.5 | 默认周期改倒计时；五处时间选择统一成时/分轮盘（点选 + 滚轮 + 滑动手感） |
 | v1.0.x | 单文件 Python 版（`http.server` + 调度线程），包 76 KB |
 | v2.0.0 | 重写成 Go（用户要求），五文件结构，包 4.9 MB；修掉空数组 null、推送竞态 |
 | v2.1.0 | 多接收设备（`recipients` 列表 + 每设备测试 + 被引用时禁止删除 + 旧配置自动迁移） |
