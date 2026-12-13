@@ -270,6 +270,20 @@ barkpush/
 - **禁止放大**：`<meta name="viewport">` 带 `maximum-scale=1`，防止误触捏合把页面放大后一直左右滑。
 - **日期/时间控件在 WebKit 上会忽略宽度**：`input[type=time|datetime-local]` 在 iOS 上带系统「下拉按钮」外观，`width:100%` 不生效，框比容器宽十几像素、右圆角被裁。修法是文件末尾 `@supports (-webkit-touch-callout: none)` 里改成 `appearance:none` + 左对齐 + 收回右侧留白；桌面 Chrome 保留原生外观和那颗时钟按钮。改这里记得两种引擎都看一眼。
 - **新建任务的默认周期是「倒计时」**（`schedType` 初值、`setSched(s.type || "countdown")`、`#segType` 里倒计时的按钮带 `class="on"`），三处要一起改，否则新建和编辑会不一致（v2.5.5 之前默认是单次）。`#segType` 现在是 6 个按钮，手机段 `min-width: 48px` 才在 360 宽放得下。
+- **手机端"点了立刻动"的三条约定（v2.5.6）**：手机上等一次 HTTP 往返（WiFi 上 30–100ms）再刷新界面，
+  体感就是"慢半拍"。现在的做法是：
+  1. **保存类**：`collect()` 校验通过后立刻 `closeModal()`，请求在后台发；成功再 `toast` + 重绘，
+     失败用 `openModal(payload)` 原样回填（新建失败时回填对象**不要带 id**，否则会走"编辑一条不存在的任务"路径）。
+  2. **删除类**：两步确认 `armDelButton()`（变红「确认删除」，3 秒自动还原，全局只允许一个按钮处于该态），
+     第二下先 `state.tasks.splice` 再从后台删；失败把 `removed` splice 回原位。
+     **不要用 `confirm()`**：Android WebView 要弹系统对话框（慢一拍），iOS WKWebView 没实现
+     `runJavaScriptConfirmPanel` 时直接返回 false，删除永远不执行；同样适用于设备删除。
+  3. **开关类**：先翻 `t.enabled` 再 `renderTasks()`，失败翻回来。
+  实现乐观更新时注意两点：**成功后不要整体 `state = d.state`**（会把同一时间被乐观删掉的另一条带回来），
+  只重绘受影响的区域；`renderTasks()` 是全量重建（30 张卡约 6–8ms），比手改单张卡片省心，且 htmlCache 会
+  跳过真正没变化的情况。`api()` 统一 15 秒超时，超时走失败分支回滚。
+- **触摸反馈**：`.btn:active` / `.seg button:active` 等给 `transform: scale(.965)`，并给可点元素加
+  `touch-action: manipulation`。手机上 `:hover` 不生效，没有 `:active` 就等于"按下去毫无反应"。
 - **时间轮盘（`.pick` / `.wheel-col` / `.wheel`）**：每天、每周、每月、倒计时、按间隔五处共用 `makePick()`
   （`app.js`），每列高度固定 180 = 5 行 × 36，`wheel-pad` 上下各 72 让首尾也能居中，
   `scroll-snap-type: y mandatory` 保证停下时一行正好在中间，选中值 = `round(scrollTop / 36)`。三条必须记住的坑：
@@ -424,6 +438,7 @@ node --check fpk/app/www/app.js
 | --- | --- |
 | v2.5.4 | 「推送时间」加倒计时（x 小时 y 分钟后推一次），服务端折成单次；手机段 6 个周期按钮收窄到一屏 |
 | v2.5.5 | 默认周期改倒计时；五处时间选择统一成时/分轮盘（点选 + 滚轮 + 滑动手感） |
+| v2.5.6 | 手机端交互立即响应：保存即关弹窗、删除两步确认、开关即时翻面、按压态、15s 超时回滚 |
 | v1.0.x | 单文件 Python 版（`http.server` + 调度线程），包 76 KB |
 | v2.0.0 | 重写成 Go（用户要求），五文件结构，包 4.9 MB；修掉空数组 null、推送竞态 |
 | v2.1.0 | 多接收设备（`recipients` 列表 + 每设备测试 + 被引用时禁止删除 + 旧配置自动迁移） |

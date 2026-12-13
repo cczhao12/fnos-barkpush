@@ -193,6 +193,18 @@ html, body {
 
 .btn:disabled { opacity: .55; cursor: not-allowed; }
 
+/* 触屏按下立刻变样：手机上:hover 不生效，:active 才是"我点到了"的证据。
+   touch-action: manipulation 顺带去掉双击缩放等待，点击反馈更快。 */
+.btn, .icon-btn, .seg button, .weekdays button, .group-head, .sw, .wheel-item, .tab { touch-action: manipulation; }
+.btn:active, .icon-btn:active, .seg button:active, .weekdays button:active, .group-head:active, .wheel-item:active {
+  transform: scale(.965);
+}
+.btn.primary:active { filter: brightness(.86); }
+.btn.ghost:active, .icon-btn:active { background: var(--brand-soft); }
+
+/* 删除第二步：按钮变色，明确是"再点一下就真删了" */
+.btn.danger { color: var(--danger); border-color: rgba(229, 72, 77, .4); background: rgba(229, 72, 77, .06); }
+
 .icon-btn {
   width: 32px;
   height: 32px;

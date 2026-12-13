@@ -80,17 +80,29 @@
       .replace(/'/g, "&#39;");
   }
 
+  // 15 秒没回音就当失败：NAS 卡住时按钮不会一直"保存中"，乐观更新也能回滚
   function api(path, method, body) {
     var opt = { method: method || "GET", headers: {} };
     if (body !== undefined) {
       opt.headers["Content-Type"] = "application/json";
       opt.body = JSON.stringify(body);
     }
+    var ctrl = typeof AbortController === "function" ? new AbortController() : null;
+    var timer = null;
+    if (ctrl) {
+      opt.signal = ctrl.signal;
+      timer = setTimeout(function () { ctrl.abort(); }, 15000);
+    }
     return fetch(path, opt).then(function (r) {
+      clearTimeout(timer);
       return r.json().catch(function () { return {}; }).then(function (d) {
         if (!r.ok && d && !d.error) d.error = "HTTP " + r.status;
         return d;
       });
+    }).catch(function (e) {
+      clearTimeout(timer);
+      if (e && e.name === "AbortError") throw new Error("请求超时（15 秒）");
+      throw e;
     });
   }
 
@@ -617,6 +629,8 @@
     editingId = task ? task.id : null;
     $("modalTitle").textContent = task ? "编辑任务" : "新建任务";
     $("formErr").textContent = "";
+    $("btnSaveTask").disabled = false;
+    $("btnSaveTask").textContent = "保存任务";
 
     $("fName").value = task ? task.name : "";
     $("fTitle").value = task ? task.title : "";
@@ -848,25 +862,61 @@
     var payload = collect();
     if (!payload) return;
     var btn = $("btnSaveTask");
-    btn.disabled = true;
     var isEdit = !!editingId;
-    var req = editingId
-      ? api("/api/tasks/" + encodeURIComponent(editingId), "POST", payload)
+    var editId = editingId;
+    btn.disabled = true;
+    btn.textContent = "保存中…";
+
+    // 点下就关弹窗、立刻发请求：手机上等网络往返再关面板，就是"慢半拍"的来源。
+    closeModal();
+
+    var req = isEdit
+      ? api("/api/tasks/" + encodeURIComponent(editId), "POST", payload)
       : api("/api/tasks", "POST", payload);
     req.then(function (d) {
       btn.disabled = false;
-      if (!d.ok) { $("formErr").textContent = d.error || "保存失败"; return; }
+      btn.textContent = "保存任务";
+      if (!d.ok) {
+        // 失败：把填过的内容原样放回弹窗（不带 id，再点是新建而不是改一条不存在的任务）
+        var back = {};
+        for (var k in payload) back[k] = payload[k];
+        openModal(isEdit ? Object.assign({ id: editId }, back) : back);
+        $("formErr").textContent = d.error || "保存失败";
+        toast(d.error || "保存失败", true);
+        return;
+      }
       state = d.state;
-      render();
-      closeModal();
+      renderTasks();
       toast(isEdit ? "任务已更新" : "任务已创建");
     }).catch(function () {
       btn.disabled = false;
+      btn.textContent = "保存任务";
+      openModal(isEdit ? Object.assign({ id: editId }, payload) : payload);
       $("formErr").textContent = "保存失败，请重试";
+      toast("保存失败，请重试", true);
     });
   });
 
   // 分组折叠 + 任务卡操作
+  var delTimer = null;
+  var delPending = null;
+  function resetDelButton(b) {
+    if (!b) return;
+    delete b.dataset.confirm;
+    b.textContent = "删除";
+    b.classList.remove("danger");
+    if (delPending === b) delPending = null;
+  }
+  function armDelButton(b) {
+    if (delPending && delPending !== b) resetDelButton(delPending);
+    delPending = b;
+    b.dataset.confirm = "1";
+    b.textContent = "确认删除";
+    b.classList.add("danger");
+    clearTimeout(delTimer);
+    delTimer = setTimeout(function () { resetDelButton(b); }, 3000);
+  }
+
   $("taskGroups").addEventListener("click", function (e) {
     var head = e.target.closest(".group-head");
     if (head) {
@@ -891,8 +941,24 @@
     if (!task) return;
 
     if (act === "toggle") {
-      api("/api/tasks/" + encodeURIComponent(id), "POST", { enabled: !task.enabled })
-        .then(function (d) { if (d.ok) { state = d.state; render(); } });
+      // 乐观：开关先翻面，失败再翻回来。手机上等一次往返才动，手感就是"点了没反应"。
+      var want = !task.enabled;
+      task.enabled = want;
+      if (want) task.finished = false;
+      renderTasks();
+      api("/api/tasks/" + encodeURIComponent(id), "POST", { enabled: want })
+        .then(function (d) {
+          // 成功后不再整体替换 state：本地已经是对的，替换反而会把"刚删掉的另一条"带回来
+          if (d.ok) { renderTasks(); return; }
+          task.enabled = !want;
+          renderTasks();
+          toast(d.error || "切换失败", true);
+        })
+        .catch(function () {
+          task.enabled = !want;
+          renderTasks();
+          toast("切换失败，请重试", true);
+        });
     } else if (act === "run") {
       b.disabled = true;
       b.textContent = "推送中";
@@ -905,9 +971,31 @@
     } else if (act === "edit") {
       openModal(task);
     } else if (act === "del") {
-      if (!confirm("确定删除任务「" + task.name + "」？")) return;
+      // 两步确认：第一下只把按钮变成「确认删除」，3 秒后自己还原；
+      // 不用 confirm()——原生对话框在手机 webview 里要等一次系统弹窗，还会挡住整页。
+      if (b.dataset.confirm !== "1") {
+        armDelButton(b);
+        return;
+      }
+      clearTimeout(delTimer);
+      delPending = null;
+      // 乐观：直接从列表里拿掉，请求在后台跑；失败再放回来
+      var idx = -1;
+      for (var i = 0; i < (state.tasks || []).length; i++) {
+        if (state.tasks[i].id === id) { idx = i; break; }
+      }
+      var removed = idx >= 0 ? state.tasks.splice(idx, 1)[0] : null;
+      renderTasks();
+      toast("任务已删除");
       api("/api/delete/" + encodeURIComponent(id), "POST", {}).then(function (d) {
-        if (d.ok) { state = d.state; render(); toast("任务已删除"); }
+        if (d.ok) { return; }
+        if (removed && idx >= 0) state.tasks.splice(idx, 0, removed);
+        renderTasks();
+        toast(d.error || "删除失败", true);
+      }).catch(function () {
+        if (removed && idx >= 0) state.tasks.splice(idx, 0, removed);
+        renderTasks();
+        toast("删除失败，请重试", true);
       });
     }
   });
@@ -934,10 +1022,29 @@
     } else if (b.dataset.act === "edit") {
       openRecip(rec);
     } else if (b.dataset.act === "del") {
-      if (!confirm("删除设备「" + rec.name + "」？")) return;
+      // 和任务删除一样：两步确认，先点变「确认删除」，再点才真删（不用 confirm()）
+      if (b.dataset.confirm !== "1") {
+        armDelButton(b);
+        return;
+      }
+      clearTimeout(delTimer);
+      delPending = null;
+      var idxR = -1;
+      for (var ir = 0; ir < (state.recipients || []).length; ir++) {
+        if (state.recipients[ir].id === id) { idxR = ir; break; }
+      }
+      var removedR = idxR >= 0 ? state.recipients.splice(idxR, 1)[0] : null;
+      renderRecipients();
+      toast("设备已删除");
       api("/api/recipients/" + encodeURIComponent(id), "DELETE", {}).then(function (d) {
-        if (d.ok) { state = d.state; render(); toast("设备已删除"); }
-        else toast(d.error || "删除失败", true);
+        if (d.ok) { return; }
+        if (removedR && idxR >= 0) state.recipients.splice(idxR, 0, removedR);
+        renderRecipients();
+        toast(d.error || "删除失败", true);
+      }).catch(function () {
+        if (removedR && idxR >= 0) state.recipients.splice(idxR, 0, removedR);
+        renderRecipients();
+        toast("删除失败，请重试", true);
       });
     }
   });
