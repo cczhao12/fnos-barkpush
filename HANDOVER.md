@@ -274,6 +274,15 @@ barkpush/
   体感就是"慢半拍"。现在的做法是：
   0. **不只任务、设备**：清空记录、保存设备也是同一个套路（清空是"先清列表、再请求"，设备是"先收面板、再请求"），
      新加任何写操作都按这个模式来，别再"等响应再重绘"。
+  0.5 **"关弹窗"不等于"卡片出现"**：2.5.6 只做到保存后立刻 `closeModal()`，卡片仍要等 POST 回来才 `renderTasks()`，
+     用户照样觉得"点了半天没东西"。2.5.8 补齐：新建时 `shadowTask(payload)` 造一张 `pending` 占位卡先塞进
+     `state.tasks`，编辑时就地改本地对象，都是**同一帧** `renderTasks()`；响应回来 `mergeState(d.state)` 换真卡，
+     失败撤占位卡 + `openModal(payload)` 回填。
+     - 占位卡必须是 `pending: true` 且**渲染时不带任何 `[data-act]` 按钮**：这时的 id 服务端还不存在，
+       点删除会打到 `/api/delete/tmp*`。
+     - 占位卡要自己折算周期（`shadowSchedule()` 把 `countdown` 换成 `once + datetime`），否则卡片上显示"单次"两个字。
+     - `pendingOps > 0` 时跳过一分钟自动刷新，否则定时器会把占位卡冲掉。
+     - 一次性替换整个 `state` 都会踩"带回来"的坑，统一走 `mergeState(next)`：保留本地占位卡、剔除 `removedIds` 里的。
   1. **保存类**：`collect()` 校验通过后立刻 `closeModal()`，请求在后台发；成功再 `toast` + 重绘，
      失败用 `openModal(payload)` 原样回填（新建失败时回填对象**不要带 id**，否则会走"编辑一条不存在的任务"路径）。
   2. **删除类**：两步确认 `armDelButton()`（变红「确认删除」，3 秒自动还原，全局只允许一个按钮处于该态），
@@ -296,6 +305,9 @@ barkpush/
      否则切一次面板就把用户选的值写成 0。
   3. 选中行的底色只能用 `.pick::before`：`::after` 的绘制层级在子元素之上，会把中间那两行数字整块盖掉。
 - 轮盘的单位小字（时/分、小时/分钟）是绝对定位在 `.wheel-col` 底部的，`.pick` 的 `margin-bottom` 就是给它留的位置，调高度记得一起改。
+- **空分组默认折叠**：`isClosedGroup(key, count)` 合成两件事——用户手动收起的（`barkpush.collapsed`）与
+  「没有任务且用户没手动点开过」的（`AUTO_COLLAPSE_EMPTY` + `barkpush.expandedEmpty`）。
+  点标题时**先切 class 再存状态**（不等渲染），空组被点开要记进 `expandedEmpty`，否则下次 `renderTasks()` 又按默认折叠弹回去。
 - **遮罩**：`backdrop-filter: blur()` 在 WKWebView 上很贵，已从 `.mask` 移除，只在 `hover: hover` 的设备上保留；手机上整屏大阴影也换成了 `0 -1px 24px`。
 - **触摸态**：`@media (hover: none)` 里把 `.group-head:hover` / `.btn.ghost:hover` 的底色还原，否则 iOS 上点过的元素会一直保持 hover 底色，看起来像卡住。
 - **遮罩**：`backdrop-filter: blur()` 在 WKWebView 上很贵，已从 `.mask` 移除，只在 `hover: hover` 的设备上保留。
@@ -442,6 +454,7 @@ node --check fpk/app/www/app.js
 | v2.5.5 | 默认周期改倒计时；五处时间选择统一成时/分轮盘（点选 + 滚轮 + 滑动手感） |
 | v2.5.6 | 手机端交互立即响应：保存即关弹窗、删除两步确认、开关即时翻面、按压态、15s 超时回滚 |
 | v2.5.7 | 清空记录/设备保存也即时生效；记录列表离屏条目跳过渲染 |
+| v2.5.8 | 新建/编辑任务与设备点下即入列（占位卡）；空分组默认折叠；推送超时不再静默 |
 | v1.0.x | 单文件 Python 版（`http.server` + 调度线程），包 76 KB |
 | v2.0.0 | 重写成 Go（用户要求），五文件结构，包 4.9 MB；修掉空数组 null、推送竞态 |
 | v2.1.0 | 多接收设备（`recipients` 列表 + 每设备测试 + 被引用时禁止删除 + 旧配置自动迁移） |

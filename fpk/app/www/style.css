@@ -277,6 +277,24 @@ html, body {
 }
 
 .badge.ok { color: var(--ok); border-color: rgba(18, 161, 80, .25); background: rgba(18, 161, 80, .08); }
+
+/* 正在保存的占位卡：让它一眼看出"已经进来了，只是还在路上" */
+.task.saving { border-style: dashed; }
+.task.saving .task-side { min-width: 0; }
+.task.saving::before { opacity: .5; }
+.pending-when { color: var(--muted); }
+.pending-when::after {
+  content: "";
+  display: inline-block;
+  width: 5px; height: 5px;
+  margin-left: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: pdot 1s ease-in-out infinite;
+}
+@keyframes pdot { 0%, 100% { opacity: .25; } 50% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .pending-when::after { animation: none; } }
+
 .badge.fail { color: var(--danger); border-color: rgba(229, 72, 77, .25); background: rgba(229, 72, 77, .08); }
 
 .task-meta {

@@ -223,6 +223,114 @@
     try { localStorage.setItem("barkpush.collapsed", JSON.stringify(collapsed)); } catch (e) {}
   }
 
+  // 空分组默认折叠：每天/每周/每月三栏空着时只留一行标题，别让三个空壳占掉半屏。
+  // 用户手动点开过的记在 expandedEmpty 里，之后即使还是空也保持展开（否则点了又弹回去）。
+  var AUTO_COLLAPSE_EMPTY = { daily: 1, weekly: 1, monthly: 1, interval: 1 };
+  var expandedEmpty = loadExpandedEmpty();
+
+  function loadExpandedEmpty() {
+    try {
+      var raw = localStorage.getItem("barkpush.expandedEmpty");
+      return raw ? JSON.parse(raw) : [];
+    } catch (e) { return []; }
+  }
+
+  function saveExpandedEmpty() {
+    try { localStorage.setItem("barkpush.expandedEmpty", JSON.stringify(expandedEmpty)); } catch (e) {}
+  }
+
+  function isClosedGroup(key, count) {
+    if (collapsed.indexOf(key) >= 0) return true;
+    if (count === 0 && AUTO_COLLAPSE_EMPTY[key] && expandedEmpty.indexOf(key) < 0) return true;
+    return false;
+  }
+
+  /* --------- 乐观更新用的小工具 --------- */
+  // 本地刚乐观删掉、请求还没回来的 id；整体替换 state 时不能把它们带回来
+  var removedIds = {};
+  // 正在保存的占位卡数量，大于 0 时暂停每分钟的自动刷新，避免把占位卡冲掉
+  var pendingOps = 0;
+
+  function pad2(n) { return (n < 10 ? "0" : "") + n; }
+
+  function localStamp(d) {
+    d = d || new Date();
+    return d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate()) + " " +
+      pad2(d.getHours()) + ":" + pad2(d.getMinutes()) + ":" + pad2(d.getSeconds());
+  }
+
+  // 倒计时是纯前端概念，后端落盘是「单次 + 折算后的时间」。占位卡要按同样规则折算，
+  // 卡片上才会显示「单次 12-15 21:30」而不是「单次」两个字。
+  function shadowSchedule(sch) {
+    var s = {};
+    for (var k in sch) s[k] = sch[k];
+    if (s.type === "countdown") {
+      var add = (parseInt(s.hours, 10) || 0) * 60 + (parseInt(s.minutes, 10) || 0);
+      if (add < 1) add = 1;
+      var at = new Date(Date.now() + add * 60000);
+      at.setSeconds(0, 0);
+      s.datetime = localStamp(at);
+      s.type = "once";
+    }
+    return s;
+  }
+
+  function recipientName(id) {
+    var r = (state.recipients || []).filter(function (x) { return x.id === id; })[0];
+    return r ? r.name : "";
+  }
+
+  // 点下保存就先生成一张占位卡塞进列表：手机上"点了半天没东西出现"的根源是
+  // 卡片要等 POST 回来才重绘，而不是接口慢（实测 ~10ms）。
+  function shadowTask(payload) {
+    var sch = shadowSchedule(payload.schedule || {});
+    return {
+      id: "tmp" + Date.now(),
+      pending: true,
+      name: payload.name || "新任务",
+      enabled: payload.enabled !== false,
+      recipient_id: payload.recipient_id,
+      recipient_name: recipientName(payload.recipient_id),
+      server: payload.server,
+      key: payload.key,
+      title: payload.title,
+      body: payload.body,
+      level: payload.level,
+      group: payload.group,
+      sound: payload.sound,
+      volume: payload.volume,
+      schedule: sch,
+      created: localStamp(),
+      last_run: "",
+      last_result: "",
+      last_result_ok: false,
+      finished: false,
+      next_run: sch.type === "once" ? sch.datetime : ""
+    };
+  }
+
+  function shadowRecip(payload) {
+    return {
+      id: "tmpr" + Date.now(),
+      pending: true,
+      name: payload.name || "新设备",
+      server: payload.server,
+      key: payload.key
+    };
+  }
+
+  // 用服务端返回的 state 替换本地状态，但保留：正在保存的占位卡、本地刚删掉还没确认的条目
+  function mergeState(next) {
+    if (!next) return;
+    var shadows = (state.tasks || []).filter(function (t) { return t.pending; });
+    var rShadows = (state.recipients || []).filter(function (r) { return r.pending; });
+    state = next;
+    state.tasks = (state.tasks || []).filter(function (t) { return !removedIds[t.id]; });
+    state.recipients = (state.recipients || []).filter(function (r) { return !removedIds[r.id]; });
+    shadows.forEach(function (s) { state.tasks.push(s); });
+    rShadows.forEach(function (r) { state.recipients.push(r); });
+  }
+
   /* ---------------- 渲染 ---------------- */
   function render() {
     $("version").textContent = "v" + (state.version || "—");
@@ -269,7 +377,9 @@
     var st = t.schedule || {};
     // 单次任务的卡片已经用「单次 12-28 09:00」表达了时间，不再重复一行「下次」
     var when;
-    if (t.enabled) {
+    if (t.pending) {
+      when = '<span class="pending-when">保存中…</span>';
+    } else if (t.enabled) {
       if (st.type === "once") {
         when = t.next_run ? "" : "<span>时间已过，不会再推</span>";
       } else {
@@ -287,7 +397,19 @@
         esc(t.last_result.length > 22 ? t.last_result.slice(0, 22) + "…" : t.last_result) + "</span>";
     }
     var who = t.recipient_name || "默认地址";
-    return '<div class="task' + (t.enabled ? "" : " off") + '" data-level="' + esc(t.level) + '" data-id="' + esc(t.id) + '">' +
+    // 占位卡（还在保存）不给按钮：这时候点删除/编辑，操作的是一个服务端还不存在的 id
+    var side = t.pending
+      ? '<div class="task-side"></div>'
+      : '<div class="task-side">' +
+          '<button class="sw ' + (t.enabled ? "on" : "") + '" data-act="toggle" title="启用/暂停"></button>' +
+          '<div class="act-row">' +
+            '<button class="btn ghost sm" data-act="run">立即推送</button>' +
+            '<button class="btn ghost sm" data-act="edit">编辑</button>' +
+            '<button class="btn ghost sm" data-act="del">删除</button>' +
+          "</div>" +
+        "</div>";
+    return '<div class="task' + (t.enabled ? "" : " off") + (t.pending ? " saving" : "") +
+      '" data-level="' + esc(t.level) + '" data-id="' + esc(t.id) + '">' +
       '<div class="task-main">' +
         '<div class="task-top">' +
           '<span class="task-name">' + esc(t.name) + "</span>" +
@@ -304,14 +426,7 @@
           ? '<div class="task-body">' + esc([t.title, t.body].filter(Boolean).join(" · ")) + "</div>"
           : "") +
       "</div>" +
-      '<div class="task-side">' +
-        '<button class="sw ' + (t.enabled ? "on" : "") + '" data-act="toggle" title="启用/暂停"></button>' +
-        '<div class="act-row">' +
-          '<button class="btn ghost sm" data-act="run">立即推送</button>' +
-          '<button class="btn ghost sm" data-act="edit">编辑</button>' +
-          '<button class="btn ghost sm" data-act="del">删除</button>' +
-        "</div>" +
-      "</div>" +
+      side +
     "</div>";
   }
 
@@ -370,7 +485,7 @@
       var items = buckets[b.key];
       // 这几组没内容时不占版面，日常只留每天/每周/按间隔/一次性几栏
       if (!items.length && b.hideEmpty) return "";
-      var isClosed = collapsed.indexOf(b.key) >= 0;
+      var isClosed = isClosedGroup(b.key, items.length);
       return '<section class="group' + (isClosed ? " closed" : "") + '" data-key="' + b.key + '">' +
         '<button class="group-head" data-key="' + b.key + '" aria-expanded="' + (!isClosed) + '">' +
           '<span class="caret">▾</span>' +
@@ -408,7 +523,7 @@
   function reload() {
     return api("/api/state").then(function (d) {
       if (!d || d.error) throw new Error("读取状态失败");
-      state = d;
+      mergeState(d);
       render();
       var pill = $("statusPill");
       pill.className = "pill";
@@ -802,19 +917,70 @@
     // 和任务弹窗一样：点下就收面板，不等网络；失败再原样放回（编辑要给回 id，别变成新增）
     var backRecip = editing ? { id: editing, name: payload.name, server: payload.server, key: payload.key } : payload;
     closeRecip();
+
+    // 同样的乐观套路：设备卡先画出来（新建插占位卡，编辑就地改）
+    var rShadow = null;
+    var rBackup = null;
+    if (editing) {
+      var curR = (state.recipients || []).filter(function (r) { return r.id === editing; })[0];
+      if (curR) {
+        rBackup = { name: curR.name, server: curR.server, key: curR.key };
+        curR.name = payload.name;
+        curR.server = payload.server;
+        curR.key = payload.key;
+        renderRecipients();
+      }
+    } else {
+      rShadow = shadowRecip(payload);
+      pendingOps++;
+      state.recipients = state.recipients || [];
+      state.recipients.push(rShadow);
+      renderRecipients();
+    }
+    var dropShadowR = function () {
+      if (!rShadow) return;
+      pendingOps--;
+      state.recipients = (state.recipients || []).filter(function (r) { return r !== rShadow; });
+    };
+
     req.then(function (d) {
       $("rSave").disabled = false;
       if (!d.ok) {
+        dropShadowR();
+        if (rBackup) {
+          for (var i = 0; i < (state.recipients || []).length; i++) {
+            if (state.recipients[i].id === editing) {
+              state.recipients[i].name = rBackup.name;
+              state.recipients[i].server = rBackup.server;
+              state.recipients[i].key = rBackup.key;
+              break;
+            }
+          }
+        }
+        renderRecipients();
         openRecip(backRecip);
         $("rErr").textContent = d.error || "保存失败";
         toast(d.error || "保存失败", true);
         return;
       }
-      state = d.state;
+      dropShadowR();
+      mergeState(d.state);
       render();
       toast(editing ? "设备已更新" : "设备已添加");
     }).catch(function () {
       $("rSave").disabled = false;
+      dropShadowR();
+      if (rBackup) {
+        for (var i2 = 0; i2 < (state.recipients || []).length; i2++) {
+          if (state.recipients[i2].id === editing) {
+            state.recipients[i2].name = rBackup.name;
+            state.recipients[i2].server = rBackup.server;
+            state.recipients[i2].key = rBackup.key;
+            break;
+          }
+        }
+      }
+      renderRecipients();
       openRecip(backRecip);
       $("rErr").textContent = "保存失败，请重试";
       toast("保存失败，请重试", true);
@@ -879,6 +1045,46 @@
     // 点下就关弹窗、立刻发请求：手机上等网络往返再关面板，就是"慢半拍"的来源。
     closeModal();
 
+    // 先把结果画进列表，再发请求 —— 新建插一张占位卡，编辑就地把卡片内容换掉。
+    // 之前只做到"弹窗立刻关"，卡片还是要等 POST 回来才出现，看起来仍是等很久。
+    var shadow = null;
+    var backup = null;
+    if (isEdit) {
+      var cur = (state.tasks || []).filter(function (t) { return t.id === editId; })[0];
+      if (cur) {
+        backup = JSON.parse(JSON.stringify(cur));
+        for (var k in payload) cur[k] = payload[k];
+        cur.schedule = shadowSchedule(payload.schedule || {});
+        cur.recipient_name = recipientName(payload.recipient_id);
+        // 改完周期可能换了栏位，目标栏折叠着就会"改完看不见"，同样先展开
+        var nk = bucketOf(cur);
+        var nci = collapsed.indexOf(nk);
+        if (nci >= 0) { collapsed.splice(nci, 1); saveCollapsed(); }
+        var nei = expandedEmpty.indexOf(nk);
+        if (nei >= 0) { expandedEmpty.splice(nei, 1); saveExpandedEmpty(); }
+        renderTasks();
+      }
+    } else {
+      shadow = shadowTask(payload);
+      pendingOps++;
+      state.tasks = state.tasks || [];
+      state.tasks.push(shadow);
+      // 新卡要落在哪一栏，就把那一栏打开：原来被折叠着（不管手动还是空组默认），
+      // 加完任务却看不见卡片，比"慢半拍"更让人以为没保存上
+      var bk = bucketOf(shadow);
+      var ci = collapsed.indexOf(bk);
+      if (ci >= 0) { collapsed.splice(ci, 1); saveCollapsed(); }
+      var ei2 = expandedEmpty.indexOf(bk);
+      if (ei2 >= 0) { expandedEmpty.splice(ei2, 1); saveExpandedEmpty(); }
+      renderTasks();
+    }
+
+    var dropShadow = function () {
+      if (!shadow) return;
+      pendingOps--;
+      state.tasks = (state.tasks || []).filter(function (t) { return t !== shadow; });
+    };
+
     var req = isEdit
       ? api("/api/tasks/" + encodeURIComponent(editId), "POST", payload)
       : api("/api/tasks", "POST", payload);
@@ -886,20 +1092,35 @@
       btn.disabled = false;
       btn.textContent = "保存任务";
       if (!d.ok) {
+        dropShadow();
+        if (backup) {
+          for (var i = 0; i < (state.tasks || []).length; i++) {
+            if (state.tasks[i].id === editId) { state.tasks[i] = backup; break; }
+          }
+        }
+        renderTasks();
         // 失败：把填过的内容原样放回弹窗（不带 id，再点是新建而不是改一条不存在的任务）
         var back = {};
-        for (var k in payload) back[k] = payload[k];
+        for (var k2 in payload) back[k2] = payload[k2];
         openModal(isEdit ? Object.assign({ id: editId }, back) : back);
         $("formErr").textContent = d.error || "保存失败";
         toast(d.error || "保存失败", true);
         return;
       }
-      state = d.state;
+      dropShadow();
+      mergeState(d.state);
       renderTasks();
       toast(isEdit ? "任务已更新" : "任务已创建");
     }).catch(function () {
       btn.disabled = false;
       btn.textContent = "保存任务";
+      dropShadow();
+      if (backup) {
+        for (var i2 = 0; i2 < (state.tasks || []).length; i2++) {
+          if (state.tasks[i2].id === editId) { state.tasks[i2] = backup; break; }
+        }
+      }
+      renderTasks();
       openModal(isEdit ? Object.assign({ id: editId }, payload) : payload);
       $("formErr").textContent = "保存失败，请重试";
       toast("保存失败，请重试", true);
@@ -930,12 +1151,24 @@
     var head = e.target.closest(".group-head");
     if (head) {
       var key = head.dataset.key;
-      var idx = collapsed.indexOf(key);
-      if (idx >= 0) collapsed.splice(idx, 1);
-      else collapsed.push(key);
-      saveCollapsed();
-      head.parentNode.classList.toggle("closed", collapsed.indexOf(key) >= 0);
-      head.setAttribute("aria-expanded", collapsed.indexOf(key) < 0);
+      var body = head.parentNode.querySelector(".group-body");
+      var isEmpty = !body || !body.querySelector(".task");
+      var wasClosed = head.parentNode.classList.contains("closed");
+      // 显隐立刻切（不等任何请求），再把状态记下来供下次渲染使用
+      head.parentNode.classList.toggle("closed", !wasClosed);
+      head.setAttribute("aria-expanded", wasClosed);
+      if (wasClosed) {
+        var idx = collapsed.indexOf(key);
+        if (idx >= 0) collapsed.splice(idx, 1);
+        // 空组是"默认折叠"的，用户点开一次就记住，别下次渲染又弹回去
+        if (isEmpty && expandedEmpty.indexOf(key) < 0) { expandedEmpty.push(key); saveExpandedEmpty(); }
+        saveCollapsed();
+      } else {
+        if (collapsed.indexOf(key) < 0) collapsed.push(key);
+        var ei = expandedEmpty.indexOf(key);
+        if (ei >= 0) { expandedEmpty.splice(ei, 1); saveExpandedEmpty(); }
+        saveCollapsed();
+      }
       htmlCache["taskGroups"] = null;
       return;
     }
@@ -974,9 +1207,13 @@
       api("/api/run/" + encodeURIComponent(id), "POST", {}).then(function (d) {
         b.disabled = false;
         b.textContent = "立即推送";
-        if (d.state) { state = d.state; render(); }
+        if (d.state) { mergeState(d.state); render(); }
         toast(d.ok ? "已推送：" + (d.message || "成功") : "推送失败：" + (d.message || ""), !d.ok);
-      }).catch(function () { b.disabled = false; b.textContent = "立即推送"; });
+      }).catch(function () {
+        b.disabled = false;
+        b.textContent = "立即推送";
+        toast("推送超时，没收到服务站回复（任务本身不受影响）", true);
+      });
     } else if (act === "edit") {
       openModal(task);
     } else if (act === "del") {
@@ -994,6 +1231,7 @@
         if (state.tasks[i].id === id) { idx = i; break; }
       }
       var removed = idx >= 0 ? state.tasks.splice(idx, 1)[0] : null;
+      removedIds[id] = 1;
       renderTasks();
       toast("任务已删除");
       api("/api/delete/" + encodeURIComponent(id), "POST", {}).then(function (d) {
@@ -1025,9 +1263,13 @@
       api("/api/recipients/" + encodeURIComponent(id) + "/test", "POST", {}).then(function (d) {
         b.disabled = false;
         b.textContent = "测试";
-        if (d.state) { state = d.state; render(); }
+        if (d.state) { mergeState(d.state); render(); }
         toast(d.ok ? "测试消息已发到「" + rec.name + "」" : "发送失败：" + (d.message || ""), !d.ok);
-      }).catch(function () { b.disabled = false; b.textContent = "测试"; });
+      }).catch(function () {
+        b.disabled = false;
+        b.textContent = "测试";
+        toast("测试超时，没收到服务站回复", true);
+      });
     } else if (b.dataset.act === "edit") {
       openRecip(rec);
     } else if (b.dataset.act === "del") {
@@ -1043,6 +1285,7 @@
         if (state.recipients[ir].id === id) { idxR = ir; break; }
       }
       var removedR = idxR >= 0 ? state.recipients.splice(idxR, 1)[0] : null;
+      removedIds[id] = 1;
       renderRecipients();
       toast("设备已删除");
       api("/api/recipients/" + encodeURIComponent(id), "DELETE", {}).then(function (d) {
@@ -1098,9 +1341,10 @@
   /* 每分钟刷新一次「下次推送」 */
   setInterval(function () {
     if (document.hidden) return;
+    if (pendingOps > 0) return; // 有占位卡正在保存，刷新会把它冲掉
     if ($("mask").classList.contains("show") || $("rmask").classList.contains("show")) return;
     api("/api/state").then(function (d) {
-      if (d && !d.error) { state = d; render(); }
+      if (d && !d.error) { mergeState(d); render(); }
     }).catch(function () {});
   }, 60000);
 

@@ -1,5 +1,5 @@
 appname               = barkpush
-version               = 2.5.7
+version               = 2.5.8
 display_name          = Bark 定时推送
 desc                  = 用图形界面填写 Bark 服务器地址与设备 Key，设定推送时间、推送内容和通知类型，到点自动推送到手机。
 platform              = all
