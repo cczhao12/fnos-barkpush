@@ -154,7 +154,8 @@ barkpush/
         "type": "monthly",       // daily | weekly | monthly | once | interval
         "time": "10:00",         // daily/weekly/monthly 用
         "weekdays": [0, 2],      // weekly 用，0=周一 … 6=周日（不是 Go 的 0=周日！）
-        "dom": 1,                // monthly 用，1–31，短月按月末算
+        "dom": 1,                // monthly 用，1–31，短月按月末算（老字段，取 doms[0]）
+        "doms": [1, 15],         // monthly 用，多选日期，去重排序；为空时回退到 dom
         "datetime": "2026-12-20 08:30",  // once 用
         "minutes": 60,           // interval 用
         "start": ""              // interval 的起点，空则用 created
@@ -197,7 +198,7 @@ barkpush/
 | --- | --- | --- |
 | `daily` | 每天 HH:MM | 今天已过就顺延到明天 |
 | `weekly` | 选中星期几的 HH:MM | 一天都没选 → 没有下次（界面会拦住） |
-| `monthly` | 每月 `dom` 号的 HH:MM | `dom` 超过当月天数 → 按当月最后一天（2 月 31 号 = 2 月 28/29 号） |
+| `monthly` | 每月 `doms`（多选，老数据回退到 `dom`）里各天的 HH:MM | 超过当月天数 → 按当月最后一天（2 月 31 号 = 2 月 28/29 号）；多选且短月收敛后同一天只推一次（30、31 号在 2 月只推 28 号一次） |
 | `once` | `datetime` 那一刻 | 过去就永远不触发；定时推完自动 `enabled=false, finished=true` |
 | `countdown` | 保存时一次性折算成 `once`：`now + hours 时 + minutes 分` | 只存在于前端提交那一刻，`resolveCountdown` 折完就把 type 改成 `once`、hours 清零；合计 <1 分钟兜底 1 分钟，小时上限 720（界面轮盘给到 0–72） |
 | `interval` | 从 `base` 开始每 `minutes` 分钟 | `base` = schedule.start > created > now；**首次触发在 base 之后一个间隔**，故意不立刻推 |
@@ -241,7 +242,7 @@ barkpush/
 ```
 
 - 单次：置顶，组内按 `next_run` 升序（近的在上）。
-- 每天：按 HH:MM 从早到晚。每周：先按最小星期几，再按时间。每月：先按 `dom`，再按时间。
+- 每天：按 HH:MM 从早到晚。每周：先按最小星期几，再按时间。每月：先按最小日期（`domsOf(s)[0]`），再按时间。
 - 已暂停 = `enabled:false` 且不是“单次推完”；已终止 = `isFinished()` 为真。
 - 未排程 = 启用了但算不出下次（比如单次时间已过）。
 - 折叠状态存在 `localStorage["barkpush.collapsed"]`。
@@ -305,6 +306,12 @@ barkpush/
      否则切一次面板就把用户选的值写成 0。
   3. 选中行的底色只能用 `.pick::before`：`::after` 的绘制层级在子元素之上，会把中间那两行数字整块盖掉。
 - 轮盘的单位小字（时/分、小时/分钟）是绝对定位在 `.wheel-col` 底部的，`.pick` 的 `margin-bottom` 就是给它留的位置，调高度记得一起改。
+- **每月多选日期**：前端不再用 `<select id="fDom">`，改成 `#domBox` 里 31 个 `button[data-dom]`（7 列网格）。
+  提交 `schedule.doms = [排序后的日期]` 并同步 `schedule.dom = doms[0]`。后端 `monthlyDays()` 兼容老数据：
+  `len(DOMs)==0` 时回退到 `[DOM]`。`monthlyTimesIn()` 会把 29–31 号按 `domOf` 收敛后**去重**
+  （30、31 号在 2 月都收敛到 28 号，不去重会算出两个相同时刻）；`monthlyOccurrence` 在同月候选里找
+  第一个 `> now`（forward）或最后一个 `<= now`（backward），所以多选 1、15 号时 12-10 的下一次是 12-15、
+  12-15 10:00 的下一次是 1 月 1 号。
 - **空分组默认折叠**：`isClosedGroup(key, count)` 合成两件事——用户手动收起的（`barkpush.collapsed`）与
   「没有任务且用户没手动点开过」的（`AUTO_COLLAPSE_EMPTY` + `barkpush.expandedEmpty`）。
   点标题时**先切 class 再存状态**（不等渲染），空组被点开要记进 `expandedEmpty`，否则下次 `renderTasks()` 又按默认折叠弹回去。
@@ -455,6 +462,7 @@ node --check fpk/app/www/app.js
 | v2.5.6 | 手机端交互立即响应：保存即关弹窗、删除两步确认、开关即时翻面、按压态、15s 超时回滚 |
 | v2.5.7 | 清空记录/设备保存也即时生效；记录列表离屏条目跳过渲染 |
 | v2.5.8 | 新建/编辑任务与设备点下即入列（占位卡）；空分组默认折叠；推送超时不再静默 |
+| v2.5.9 | 每月任务支持多选日期（1–31 按钮网格）；`schedule.doms` 多日调度，老 `dom` 字段兜底 |
 | v1.0.x | 单文件 Python 版（`http.server` + 调度线程），包 76 KB |
 | v2.0.0 | 重写成 Go（用户要求），五文件结构，包 4.9 MB；修掉空数组 null、推送竞态 |
 | v2.1.0 | 多接收设备（`recipients` 列表 + 每设备测试 + 被引用时禁止删除 + 旧配置自动迁移） |

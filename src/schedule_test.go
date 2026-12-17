@@ -237,3 +237,56 @@ func TestRenderTemplate(t *testing.T) {
 		t.Fatalf("占位符替换异常：%s", out)
 	}
 }
+
+func TestMonthlyMultiDays(t *testing.T) {
+	// 每月 1、15 号，时间 09:00；12-10 10:00 看下一次 -> 12-15 09:00
+	now := mustTime(t, "2026-12-10 10:00:00")
+	tk := &Task{Schedule: Schedule{Type: "monthly", Time: "09:00", DOMs: []int{15, 1}}}
+	got, ok := nextOccurrence(tk, now)
+	if !ok || got.Format(tsLayout) != "2026-12-15 09:00:00" {
+		t.Fatalf("多选下一次错误：%v %v", got, ok)
+	}
+	// 12-15 10:00 -> 下个月（2027-01-01 09:00），跨年
+	now = mustTime(t, "2026-12-15 10:00:00")
+	got, ok = nextOccurrence(tk, now)
+	if !ok || got.Format(tsLayout) != "2027-01-01 09:00:00" {
+		t.Fatalf("多选跨月错误：%v %v", got, ok)
+	}
+	// 12-15 08:59 -> 当天 09:00
+	now = mustTime(t, "2026-12-15 08:59:00")
+	got, ok = nextOccurrence(tk, now)
+	if !ok || got.Format(tsLayout) != "2026-12-15 09:00:00" {
+		t.Fatalf("多选当天错误：%v %v", got, ok)
+	}
+	// 最近一次（<= now）
+	prev, ok := prevOccurrence(tk, mustTime(t, "2026-12-20 00:00:00"))
+	if !ok || prev.Format(tsLayout) != "2026-12-15 09:00:00" {
+		t.Fatalf("多选最近一次错误：%v %v", prev, ok)
+	}
+	// 31 号和 30 号在 2 月都收敛到 28 号，只应得到 28 号一次
+	tk2 := &Task{Schedule: Schedule{Type: "monthly", Time: "08:00", DOMs: []int{30, 31}}}
+	got, ok = nextOccurrence(tk2, mustTime(t, "2027-02-01 00:00:00"))
+	if !ok || got.Format(tsLayout) != "2027-02-28 08:00:00" {
+		t.Fatalf("短月去重错误：%v %v", got, ok)
+	}
+	// 多选且短月去重：2 月 28 日 08:00 之后再下一次应跳到 3 月 30 日，而不是又一天 28 号
+	got, ok = nextOccurrence(tk2, mustTime(t, "2027-02-28 09:00:00"))
+	if !ok || got.Format(tsLayout) != "2027-03-30 08:00:00" {
+		t.Fatalf("短月之后下一次错误：%v %v", got, ok)
+	}
+}
+
+func TestMonthlyLegacyDOM(t *testing.T) {
+	// 老数据只有 dom、没有 doms，照旧工作
+	tk := &Task{Schedule: Schedule{Type: "monthly", Time: "09:00", DOM: 20}}
+	got, ok := nextOccurrence(tk, mustTime(t, "2026-12-10 10:00:00"))
+	if !ok || got.Format(tsLayout) != "2026-12-20 09:00:00" {
+		t.Fatalf("老 dom 回退错误：%v %v", got, ok)
+	}
+	// 交集：多选且 dom 不一致时以 doms 为准
+	tk = &Task{Schedule: Schedule{Type: "monthly", Time: "09:00", DOM: 20, DOMs: []int{3, 5}}}
+	got, ok = nextOccurrence(tk, mustTime(t, "2026-12-10 10:00:00"))
+	if !ok || got.Format(tsLayout) != "2027-01-03 09:00:00" {
+		t.Fatalf("doms 优先错误：%v %v", got, ok)
+	}
+}

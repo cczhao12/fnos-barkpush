@@ -195,8 +195,8 @@ html, body {
 
 /* 触屏按下立刻变样：手机上:hover 不生效，:active 才是"我点到了"的证据。
    touch-action: manipulation 顺带去掉双击缩放等待，点击反馈更快。 */
-.btn, .icon-btn, .seg button, .weekdays button, .group-head, .sw, .wheel-item, .tab { touch-action: manipulation; }
-.btn:active, .icon-btn:active, .seg button:active, .weekdays button:active, .group-head:active, .wheel-item:active {
+.btn, .icon-btn, .seg button, .weekdays button, .doms button, .group-head, .sw, .wheel-item, .tab { touch-action: manipulation; }
+.btn:active, .icon-btn:active, .seg button:active, .weekdays button:active, .doms button:active, .group-head:active, .wheel-item:active {
   transform: scale(.965);
 }
 .btn.primary:active { filter: brightness(.86); }
@@ -837,6 +837,30 @@ body.is-locked {
   font-weight: 600;
 }
 
+/* 每月多选日期：1–31 排成 7 列网格（跟"每周选周几"是同一种按钮手感）。
+   一屏放得下，不用下拉框，点一下就"选/不选"。 */
+.doms { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; }
+
+.doms button {
+  height: 34px;
+  padding: 0;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--text-2);
+  font-family: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: .15s ease;
+}
+
+.doms button.on {
+  background: var(--brand);
+  border-color: var(--brand);
+  color: #fff;
+  font-weight: 600;
+}
+
 .inline { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--text-2); }
 .inline input { width: 96px; }
 
@@ -1096,6 +1120,9 @@ body.is-locked {
 
   .weekdays { gap: 5px; }
   .weekdays button { height: 40px; font-size: 13px; }
+
+  .doms { gap: 5px; }
+  .doms button { height: 38px; font-size: 13px; }
 
   .level-opt { padding: 8px 6px; }
   .level-opt b { font-size: 12.5px; }

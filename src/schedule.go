@@ -1,6 +1,7 @@
 package main
 
 import (
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -76,7 +77,51 @@ func domOf(y int, mo time.Month, dom int, loc *time.Location) int {
 	return dom
 }
 
+// monthlyDays 返回每月任务要推的「几号」列表。老数据没有 doms 时按单值 dom 处理。
+func monthlyDays(s Schedule) []int {
+	if len(s.DOMs) > 0 {
+		seen := make(map[int]bool, len(s.DOMs))
+		days := make([]int, 0, len(s.DOMs))
+		for _, d := range s.DOMs {
+			if d >= 1 && d <= 31 && !seen[d] {
+				seen[d] = true
+				days = append(days, d)
+			}
+		}
+		if len(days) > 0 {
+			sort.Ints(days)
+			return days
+		}
+	}
+	d := s.DOM
+	if d < 1 {
+		d = 1
+	}
+	if d > 31 {
+		d = 31
+	}
+	return []int{d}
+}
+
+// monthlyTimesIn 返回某年某月里这个任务的全部触发时刻（已排序、去重）。
+// 选多天时，29–31 号在短月里都会收敛到月末，所以同一时刻可能重复，这里必须去重。
+func monthlyTimesIn(y int, mo time.Month, s Schedule, h, m int, loc *time.Location) []time.Time {
+	seen := make(map[int]bool)
+	out := make([]time.Time, 0, 4)
+	for _, raw := range monthlyDays(s) {
+		day := domOf(y, mo, raw, loc)
+		if seen[day] {
+			continue
+		}
+		seen[day] = true
+		out = append(out, time.Date(y, mo, day, h, m, 0, 0, loc))
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Before(out[j]) })
+	return out
+}
+
 // monthlyOccurrence 找每月任务的触发时刻：forward=true 取下一次，false 取最近一次。
+// 支持多选日期（doms）：在同一个月里按日期顺序找第一个满足条件的时刻，当月没有就翻月。
 func monthlyOccurrence(s Schedule, now time.Time, forward bool) (time.Time, bool) {
 	h, m := parseHM(s.Time)
 	loc := now.Location()
@@ -87,13 +132,19 @@ func monthlyOccurrence(s Schedule, now time.Time, forward bool) (time.Time, bool
 			offset = -i
 		}
 		first := time.Date(now.Year(), now.Month()+time.Month(offset), 1, 0, 0, 0, 0, loc)
-		day := domOf(first.Year(), first.Month(), s.DOM, loc)
-		dt := time.Date(first.Year(), first.Month(), day, h, m, 0, 0, loc)
-		if forward && dt.After(now) {
-			return dt, true
-		}
-		if !forward && !dt.After(now) {
-			return dt, true
+		cands := monthlyTimesIn(first.Year(), first.Month(), s, h, m, loc)
+		if forward {
+			for _, dt := range cands {
+				if dt.After(now) {
+					return dt, true
+				}
+			}
+		} else {
+			for j := len(cands) - 1; j >= 0; j-- {
+				if !cands[j].After(now) {
+					return cands[j], true
+				}
+			}
 		}
 	}
 	return time.Time{}, false

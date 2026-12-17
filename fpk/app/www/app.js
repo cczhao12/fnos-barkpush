@@ -162,6 +162,25 @@
     return String(s || "").slice(5, 16);
   }
 
+  // 每月任务的日期列表：新数据用 doms（可多选），老数据只有单个 dom
+  function domsOf(s) {
+    var list = (s && s.doms && s.doms.length) ? s.doms.slice() : [((s && s.dom) || 1)];
+    var out = [];
+    list.forEach(function (d) {
+      d = parseInt(d, 10);
+      if (d >= 1 && d <= 31 && out.indexOf(d) < 0) out.push(d);
+    });
+    out.sort(function (a, b) { return a - b; });
+    return out.length ? out : [1];
+  }
+
+  // 卡片上的日期文案：四个以内全列（带"号"）；更多时列前四个 + 「等 N 天」，省得把卡片撑破
+  function domsText(s) {
+    var list = domsOf(s);
+    if (list.length <= 4) return list.join("、") + " 号";
+    return list.slice(0, 4).join("、") + " 等 " + list.length + " 天";
+  }
+
   function scheduleText(t) {
     var s = t.schedule || {};
     if (s.type === "weekly") {
@@ -169,7 +188,7 @@
       return (days || "每周") + " " + (s.time || "");
     }
     if (s.type === "monthly") {
-      return "每月 " + (s.dom || 1) + " 号 " + (s.time || "09:00");
+      return "每月 " + domsText(s) + " " + (s.time || "09:00");
     }
     if (s.type === "once") {
       var dt = parseLocal(s.datetime);
@@ -454,8 +473,8 @@
           return nextMs(a) - nextMs(b);
         }
         if (cfg.sort === "dom") {
-          var da = (a.schedule && a.schedule.dom) || 1;
-          var db = (b.schedule && b.schedule.dom) || 1;
+          var da = domsOf(a.schedule)[0];
+          var db = domsOf(b.schedule)[0];
           if (da !== db) return da - db;
           var dm = minutesOf((a.schedule || {}).time) - minutesOf((b.schedule || {}).time);
           if (dm) return dm;
@@ -769,7 +788,7 @@
     setPickTime(picks.time, s.time || "09:00");
     setPickTime(picks.timeW, s.time || "09:00");
     setPickTime(picks.timeM, s.time || "09:00");
-    $("fDom").value = String(s.dom || 1);
+    var domSel = (s.type === "monthly") ? domsOf(s) : [1];
     var ivTotal = s.type === "interval" && s.minutes > 0 ? s.minutes : 60;
     picks.iv.set(Math.floor(ivTotal / 60), ivTotal % 60);
     updateIvEta();
@@ -786,6 +805,9 @@
     var days = s.weekdays || [];
     Array.prototype.forEach.call($("weekdayBox").children, function (b) {
       b.classList.toggle("on", days.indexOf(Number(b.dataset.d)) >= 0);
+    });
+    Array.prototype.forEach.call($("domBox").children, function (b) {
+      b.classList.toggle("on", domSel.indexOf(Number(b.dataset.dom)) >= 0);
     });
 
     syncViewport();
@@ -845,7 +867,14 @@
       if (!schedule.weekdays.length) { $("formErr").textContent = "请至少选择一天"; return null; }
     } else if (schedType === "monthly") {
       schedule.time = picks.timeM.hhmm();
-      schedule.dom = parseInt($("fDom").value, 10) || 1;
+      var domPick = [];
+      Array.prototype.forEach.call($("domBox").children, function (b) {
+        if (b.classList.contains("on")) domPick.push(Number(b.dataset.dom));
+      });
+      if (!domPick.length) { $("formErr").textContent = "每月至少选一天"; return null; }
+      domPick.sort(function (a, b) { return a - b; });
+      schedule.doms = domPick;
+      schedule.dom = domPick[0];
     } else if (schedType === "countdown") {
       var cp = cdParts();
       if (cp.hours * 60 + cp.minutes < 1) { $("formErr").textContent = "倒计时至少要 1 分钟"; return null; }
@@ -1021,16 +1050,24 @@
     closeVolPop();
   });
 
-  // 每月几号的下拉：1–31
+  // 每月几号：1–31 排成网格，可多选（和「每周」选周几是同一种手感的按钮）
   (function () {
-    var opts = "";
-    for (var d = 1; d <= 31; d++) opts += '<option value="' + d + '">' + d + " 号</option>";
-    $("fDom").innerHTML = opts;
+    var html = "";
+    for (var d = 1; d <= 31; d++) html += '<button type="button" data-dom="' + d + '">' + d + "</button>";
+    $("domBox").innerHTML = html;
   })();
 
   $("weekdayBox").addEventListener("click", function (e) {
     var b = e.target.closest("button[data-d]");
     if (b) b.classList.toggle("on");
+  });
+
+  $("domBox").addEventListener("click", function (e) {
+    var b = e.target.closest("button[data-dom]");
+    if (!b) return;
+    b.classList.toggle("on");
+    // 是否真的选上了，直接看有没有 on，错误提示也随点消失
+    if ($("formErr").textContent === "每月至少选一天") $("formErr").textContent = "";
   });
 
   $("btnSaveTask").addEventListener("click", function () {

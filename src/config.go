@@ -13,14 +13,15 @@ import (
 // Schedule 描述任务的重复规则。字段名与 JSON 键跟旧版（Python）保持一致，
 // 老用户升级上来配置可以直接沿用。
 type Schedule struct {
-	Type     string `json:"type"`     // daily / weekly / monthly / once / interval
-	Time     string `json:"time"`     // HH:MM
-	Weekdays []int  `json:"weekdays"` // 0=周一 … 6=周日
-	DOM      int    `json:"dom"`      // 仅每月任务：几号（1–31，短月按月末算）
-	Datetime string `json:"datetime"` // 仅单次任务：YYYY-MM-DD HH:MM
-	Minutes  int    `json:"minutes"`  // 间隔任务的分钟数；倒计时任务换算成单次前是「分」
-	Start    string `json:"start"`    // 间隔任务的起点
-	Hours    int    `json:"hours"`    // 仅倒计时任务：几小时后（保存时折算成单次）
+	Type     string `json:"type"`           // daily / weekly / monthly / once / interval
+	Time     string `json:"time"`           // HH:MM
+	Weekdays []int  `json:"weekdays"`       // 0=周一 … 6=周日
+	DOM      int    `json:"dom"`            // 仅每月任务：几号（1–31，短月按月末算）；老字段，取 DOMs 的第一个
+	DOMs     []int  `json:"doms,omitempty"` // 仅每月任务：多选几号（1–31）；为空时回退到 DOM
+	Datetime string `json:"datetime"`       // 仅单次任务：YYYY-MM-DD HH:MM
+	Minutes  int    `json:"minutes"`        // 间隔任务的分钟数；倒计时任务换算成单次前是「分」
+	Start    string `json:"start"`          // 间隔任务的起点
+	Hours    int    `json:"hours"`          // 仅倒计时任务：几小时后（保存时折算成单次）
 }
 
 type Task struct {
@@ -175,6 +176,25 @@ func (t *Task) normalize() {
 	}
 	if s.DOM > 31 {
 		s.DOM = 31
+	}
+	// 每月多选日期：收进 1–31、去重、排序；同时让老字段 DOM 跟第一个走，
+	// 旧版界面/卡片读 DOM 时至少还能显示一个合法日期。
+	if len(s.DOMs) > 0 {
+		seenDom := make(map[int]bool, len(s.DOMs))
+		doms := make([]int, 0, len(s.DOMs))
+		for _, d := range s.DOMs {
+			if d >= 1 && d <= 31 && !seenDom[d] {
+				seenDom[d] = true
+				doms = append(doms, d)
+			}
+		}
+		sort.Ints(doms)
+		if len(doms) > 0 {
+			s.DOMs = doms
+			s.DOM = doms[0]
+		} else {
+			s.DOMs = nil
+		}
 	}
 	if s.Time == "" {
 		s.Time = "09:00"
