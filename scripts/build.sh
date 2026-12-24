@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# 本地 / CI 通用打包脚本：交叉编译 amd64 + arm64 两个二进制，再打成 fpk
+# 本地 / CI 通用打包脚本：只编译 x86_64（amd64）二进制，再打成 fpk
 #   用法：./scripts/build.sh            生成未签名 fpk（本地调试用）
 #         ./scripts/build.sh --sign     使用开发者证书签名（需 fnpack cert import 过）
 #
@@ -61,18 +61,17 @@ fi
 find fpk -name '__pycache__' -type d -prune -exec rm -rf {} + 2>/dev/null || true
 find fpk -name '*.pyc' -delete 2>/dev/null || true
 find fpk -name '.DS_Store' -delete 2>/dev/null || true
+# 清残留（含旧的双架构 arm64，避免被误打进新包）
 rm -f fpk/app/server/barkpush-linux-amd64 fpk/app/server/barkpush-linux-arm64
 
-# ---------- 编译 ----------
+# ---------- 编译（当前只出 x86_64 / amd64） ----------
 LDFLAGS="-s -w -X main.buildVersion=${VERSION}"
-for arch in amd64 arm64; do
-    echo "==> 编译 linux/$arch"
-    (cd src && CGO_ENABLED=0 GOOS=linux GOARCH="$arch" \
-        "$GO_BIN" build -trimpath -ldflags "$LDFLAGS" \
-        -o "$ROOT/fpk/app/server/barkpush-linux-${arch}" .)
-done
-chmod 755 fpk/app/server/barkpush-linux-*
-ls -lh fpk/app/server/barkpush-linux-*
+echo "==> 编译 linux/amd64"
+(cd src && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
+    "$GO_BIN" build -trimpath -ldflags "$LDFLAGS" \
+    -o "$ROOT/fpk/app/server/barkpush-linux-amd64" .)
+chmod 755 fpk/app/server/barkpush-linux-amd64
+ls -lh fpk/app/server/barkpush-linux-amd64
 
 # ---------- 打包前自检 ----------
 if command -v python3 >/dev/null 2>&1; then

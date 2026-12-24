@@ -1,8 +1,8 @@
 appname               = barkpush
-version               = 2.5.10
+version               = 2.5.11
 display_name          = Bark 定时推送
 desc                  = 用图形界面填写 Bark 服务器地址与设备 Key，设定推送时间、推送内容和通知类型，到点自动推送到手机。
-platform              = all
+platform              = x86
 source                = thirdparty
 maintainer            = 楠哥
 distributor           = 楠哥
@@ -12,4 +12,4 @@ service_port          = ${wizard_port}
 os_min_version        = 1.2.1200
 ctl_stop              = true
 disable_authorization_path = true
-changelog             = 2.5.10 定时推送失败后自动重试一次；推送超时提到 30 秒（高于 Bark 服务端 20 秒上限），失败记录改为显示服务端真实报错。
+changelog             = 2.5.11 只编译 x86_64（amd64）版本，去掉 ARM64 二进制；包体约 2.6 MB，功能不变。

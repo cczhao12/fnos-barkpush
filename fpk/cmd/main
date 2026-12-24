@@ -27,20 +27,14 @@ log_msg() {
     echo "$(date '+%Y-%m-%d %H:%M:%S') - $1" >> "${LOG_FILE}"
 }
 
-# 按 CPU 架构挑二进制：一个包里同时放了 amd64 与 arm64 两个可执行文件
+# 当前只打 x86_64（amd64）一个二进制
 find_binary() {
-    case "$(uname -m)" in
-        x86_64|amd64)   CANDIDATES="barkpush-linux-amd64" ;;
-        aarch64|arm64)  CANDIDATES="barkpush-linux-arm64" ;;
-        *)              CANDIDATES="barkpush-linux-amd64 barkpush-linux-arm64" ;;
-    esac
-    for name in ${CANDIDATES}; do
-        if [ -f "${SERVER_DIR}/${name}" ]; then
-            chmod +x "${SERVER_DIR}/${name}" 2>/dev/null
-            echo "${SERVER_DIR}/${name}"
-            return 0
-        fi
-    done
+    local bin="${SERVER_DIR}/barkpush-linux-amd64"
+    if [ -f "${bin}" ]; then
+        chmod +x "${bin}" 2>/dev/null
+        echo "${bin}"
+        return 0
+    fi
     return 1
 }
 
@@ -72,7 +66,7 @@ start_process() {
 
     BIN=$(find_binary)
     if [ -z "${BIN}" ]; then
-        echo "应用文件缺失：${SERVER_DIR}/barkpush-linux-*，请重新安装本应用。" > "${TRIM_TEMP_LOGFILE:-/dev/stderr}"
+        echo "应用文件缺失：${SERVER_DIR}/barkpush-linux-amd64，请重新安装本应用。" > "${TRIM_TEMP_LOGFILE:-/dev/stderr}"
         exit 1
     fi
 

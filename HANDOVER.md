@@ -3,18 +3,18 @@
 > 读者：接手这个项目的 Agent。
 > 目标：读完这一份，不改代码就能跑起来；改代码时知道该动哪个文件、不该碰什么；交付时按楠哥的规矩来。
 
-最后更新：2026-12-24，对应 v2.5.10
+最后更新：2026-12-24，对应 v2.5.11
 
 ---
 
 ## 0. 三十秒概览
 
-一个跑在飞牛 NAS（x86_64 / ARM64 同一个包）上的小应用：网页界面里填 Bark 的服务器地址、设备 Key、推送时间、推送内容、通知类型，到点由 NAS 自己把通知推到 iPhone。
+一个跑在飞牛 NAS（目前只打 x86_64 / amd64 包）上的小应用：网页界面里填 Bark 的服务器地址、设备 Key、推送时间、推送内容、通知类型，到点由 NAS 自己把通知推到 iPhone。
 
 - 仓库：https://github.com/cczhao12/fnos-barkpush（public，默认分支 `main`）
 - 技术栈：Go 1.23 单 binary 后端 + 原生 HTML/CSS/JS 前端（无框架、无构建）+ bash 生命周期脚本，用官方 `fnpack` 打成 `.fpk`
 - 发版：GitHub Actions 云编译，打 tag 自动出 Release 附件
-- 最新版本：v2.5.10，包体约 5.1 MB；解压后两个 Go 二进制分别约 5.9 MB / 5.8 MB（amd64 / arm64），压进 `app.tgz` 后占约 5.05 MB，前端和脚本加起来不到 100 KB
+- 最新版本：v2.5.11，只打 x86_64（amd64）：单个二进制约 5.8 MB，压进 `app.tgz` 后包体约 2.6 MB，前端和脚本加起来不到 100 KB
 
 一句话记住形态：**NAS 上跑一个自包含的 HTTP 服务，浏览器只是它的脸。**
 
@@ -99,7 +99,7 @@ barkpush/
 │       ├── server/             构建产物放这里（.gitignore 忽略，打包时生成）
 │       ├── ui/{config,images}  桌面入口配置与图标
 │       └── www/                前端：index.html / app.js / style.css / icon.png
-├── scripts/build.sh            交叉编译 amd64+arm64 → 校验 → fnpack build
+├── scripts/build.sh            编译 amd64 → 校验 → fnpack build
 ├── scripts/dev.sh              本地直跑
 ├── tools/make_icon.py          图标生成（Pillow），改配色就改这里
 ├── .github/workflows/build.yml 云编译 + 打 tag 自动 Release
@@ -342,7 +342,7 @@ barkpush/
 ### 7.1 fpk 的规矩（照抄，别自创）
 
 - `manifest` 是 `key = value`，**不是 TOML/JSON**；`version` 由 build.sh 用 sed 读，改版本只改这一行。
-- `platform = all`，一个包里塞 `app/server/barkpush-linux-amd64` 和 `-arm64` 两个二进制，`cmd/main` 用 `uname -m` 选。
+- `platform = x86`，只塞 `app/server/barkpush-linux-amd64` 一个二进制，`cmd/main` 直接启动它（不再按 `uname -m` 挑；ARM64 版以后再说）。
 - 桌面入口靠 `desktop_uidir = ui` + `desktop_applaunchname = barkpush.Application`，对应 `app/ui/config`（里面写 `port=${wizard_port}`）。
 - 端口走安装向导：`wizard/install` 收 `wizard_port`，`cmd/config_callback` 写进 `etc/settings.conf`，`cmd/main` 优先读它，其次 `TRIM_SERVICE_PORT`，最后 8317。
 - 生命周期脚本返回码有语义：`status` 要 **exit 0（运行中）/ exit 3（没运行）**，`start`/`stop` 成功 exit 0。搞错飞牛会认为应用挂了。
@@ -355,13 +355,13 @@ barkpush/
 ./scripts/build.sh --sign   # 需要先 fnpack cert import 过开发者证书
 ```
 
-脚本会：清残留 → 交叉编译两架构（`-trimpath -ldflags "-s -w -X main.buildVersion=<manifest 里的 version>"`）→ 校验 `privilege/resource/config/wizard` 是不是合法 JSON → `bash -n` 所有生命周期脚本 → `fnpack build` → 产物 `dist/barkpush-<ver>-all.fpk`。
+脚本会：清残留（含旧的双架构 arm64）→ 编译 `linux/amd64`（`-trimpath -ldflags "-s -w -X main.buildVersion=<manifest 里的 version>"`）→ 校验 `privilege/resource/config/wizard` 是不是合法 JSON → `bash -n` 所有生命周期脚本 → `fnpack build` → 产物 `dist/barkpush-<ver>-x86.fpk`。
 
 ### 7.3 装完自检（每次发版都做）
 
 ```bash
 mkdir -p /tmp/x/var /tmp/x/etc
-tar xzf dist/barkpush-<ver>-all.fpk -C /tmp/x
+tar xzf dist/barkpush-<ver>-x86.fpk -C /tmp/x
 tar xzf /tmp/x/app.tgz -C /tmp/x
 TRIM_APPDEST=/tmp/x TRIM_PKGVAR=/tmp/x/var TRIM_PKGETC=/tmp/x/etc TRIM_SERVICE_PORT=8501 \
   bash /tmp/x/cmd/main start ; echo "start=$?"
@@ -468,6 +468,7 @@ node --check fpk/app/www/app.js
 | v2.5.8 | 新建/编辑任务与设备点下即入列（占位卡）；空分组默认折叠；推送超时不再静默 |
 | v2.5.9 | 每月任务支持多选日期（1–31 按钮网格）；`schedule.doms` 多日调度，老 `dom` 字段兜底 |
 | v2.5.10 | 客户端超时 12s→30s（高于 bark-server 的 20s APNs 上限）；定时推送失败后等 3s 自动重试一次，手动/测试不重试 |
+| v2.5.11 | 只编译 x86_64（amd64），`platform = x86`，去掉 ARM64 二进制；包名 `barkpush-<ver>-x86.fpk`，包体约 2.6 MB |
 | v1.0.x | 单文件 Python 版（`http.server` + 调度线程），包 76 KB |
 | v2.0.0 | 重写成 Go（用户要求），五文件结构，包 4.9 MB；修掉空数组 null、推送竞态 |
 | v2.1.0 | 多接收设备（`recipients` 列表 + 每设备测试 + 被引用时禁止删除 + 旧配置自动迁移） |
@@ -476,7 +477,7 @@ node --check fpk/app/www/app.js
 | v2.4.0 | 紧急通知可调音量（`volume` 1–10，仅 critical） |
 | v2.5.0 | 每月周期、已终止分组、单次改名置顶、通知类型横排缩小、必填星号、拾取按钮加宽、红色图标、音量改为弹出滑杆、任务名自动命名 |
 
-每次发版的资产都在 GitHub Releases，4.9–5.2 MB 之间浮动属于正常。
+每次发版的资产都在 GitHub Releases：v2.5.11 起 x86-only 约 2.6 MB，之前的双架构包 4.9–5.2 MB 属于正常。
 
 ---
 
