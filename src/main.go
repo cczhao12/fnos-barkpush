@@ -23,7 +23,7 @@ const (
 )
 
 var (
-	buildVersion = "2.5.9"
+	buildVersion = "2.5.10"
 	logMu        sync.Mutex
 	logFile      *os.File
 )
@@ -157,7 +157,14 @@ func (a *App) runTask(t *Task, reason string) (bool, string) {
 	}
 	body := renderTemplate(t.Body)
 
-	ok, msg := barkPush(server, key, title, body, t.Level, t.Group, t.Sound, t.Icon, t.Volume)
+	var ok bool
+	var msg string
+	if reason == "定时" {
+		// 定时任务没人盯着，失败后自动再试一次，避免一次上游抖动变成漏推
+		ok, msg = barkPushRetry(server, key, title, body, t.Level, t.Group, t.Sound, t.Icon, t.Volume)
+	} else {
+		ok, msg = barkPush(server, key, title, body, t.Level, t.Group, t.Sound, t.Icon, t.Volume)
+	}
 
 	result := "成功：" + msg
 	if !ok {

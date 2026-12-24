@@ -3,7 +3,7 @@
 > 读者：接手这个项目的 Agent。
 > 目标：读完这一份，不改代码就能跑起来；改代码时知道该动哪个文件、不该碰什么；交付时按楠哥的规矩来。
 
-最后更新：2026-12-12，对应 v2.5.0
+最后更新：2026-12-24，对应 v2.5.10
 
 ---
 
@@ -14,7 +14,7 @@
 - 仓库：https://github.com/cczhao12/fnos-barkpush（public，默认分支 `main`）
 - 技术栈：Go 1.23 单 binary 后端 + 原生 HTML/CSS/JS 前端（无框架、无构建）+ bash 生命周期脚本，用官方 `fnpack` 打成 `.fpk`
 - 发版：GitHub Actions 云编译，打 tag 自动出 Release 附件
-- 最新版本：v2.5.0，包体约 5.10 MB；解压后两个 Go 二进制分别约 5.9 MB / 5.8 MB（amd64 / arm64），压进 `app.tgz` 后占 5.05 MB，前端和脚本加起来不到 100 KB
+- 最新版本：v2.5.10，包体约 5.1 MB；解压后两个 Go 二进制分别约 5.9 MB / 5.8 MB（amd64 / arm64），压进 `app.tgz` 后占约 5.05 MB，前端和脚本加起来不到 100 KB
 
 一句话记住形态：**NAS 上跑一个自包含的 HTTP 服务，浏览器只是它的脸。**
 
@@ -82,10 +82,11 @@ EOF
 ```
 barkpush/
 ├── src/                        Go 后端，单个 main 包，按职责分文件
-│   ├── main.go        (274 行) 启动、端口解析、调度循环 tick/runTask、优雅退出
+│   ├── main.go        (281 行) 启动、端口解析、调度循环 tick/runTask、优雅退出
 │   ├── config.go      (366 行) 数据模型、normalize 收敛、Store 读写（mutex + 临时文件改名）
 │   ├── schedule.go    (220 行) prevOccurrence / nextOccurrence：每天·每周·每月·单次·间隔
-│   ├── push.go        (150 行) Bark 请求：POST /push 为主，旧版 GET 路径做回退
+│   ├── push.go        (175 行) Bark 请求：POST /push 为主，旧版 GET 路径做回退；30s 超时、定时失败重试
+│   ├── push_test.go   (83 行) 超时下限、瞬断重试成功、持续失败只看服务端报错
 │   ├── web.go         (621 行) 路由、JSON 响应、静态文件（带 ../ 穿越防护）
 │   └── schedule_test.go(193 行) 时间计算单测（改调度必读）
 ├── fpk/                        飞牛应用包目录，fnpack 的输入
@@ -216,12 +217,15 @@ barkpush/
 
 - 优先 `POST {server}/push`，JSON body：`device_key / title / body / level / group / sound / icon / volume`。
   - **`volume` 必须是数字**，不能是字符串；`volume <= 0` 时这个字段完全不出现（Bark 那边就是“跟随手机”）。
+  - 客户端超时 `barkTimeout = 30s`：必须大于 bark-server 转发 APNs 的 20s 上限，才能在卡住时拿到服务端真实的 500 报错而不是客户端自己的超时。
 - POST 失败（网络错误或返回非 200 / code≠200）时，回退到旧版 GET：`GET {server}/{key}/{urlencoded title}/{urlencoded body}?level=&sound=&volume=`。
 - 不用 `url.QueryEscape` 之外的编码，中文标题已经处理过。
 
-### 5.5 防重入
+### 5.5 防重入与失败重试
 
 `runTask` 先把 `last_run` + `last_result="推送中…"` 落盘再发请求，发完再写结果。所以慢请求期间不会在同一轮被重复触发。**别把顺序倒过来**，这是修过的 bug。
+
+定时任务（`reason == "定时"`）第一次推送失败后，`barkPushRetry` 隔 3 秒（`barkRetryDelay`）自动再试一次，避免上游 APNs 偶发 500 让单次任务的一次抖动直接变成漏推；手动推送和测试接口仍只发一次，避免 UI 等太久。
 
 ---
 
@@ -463,6 +467,7 @@ node --check fpk/app/www/app.js
 | v2.5.7 | 清空记录/设备保存也即时生效；记录列表离屏条目跳过渲染 |
 | v2.5.8 | 新建/编辑任务与设备点下即入列（占位卡）；空分组默认折叠；推送超时不再静默 |
 | v2.5.9 | 每月任务支持多选日期（1–31 按钮网格）；`schedule.doms` 多日调度，老 `dom` 字段兜底 |
+| v2.5.10 | 客户端超时 12s→30s（高于 bark-server 的 20s APNs 上限）；定时推送失败后等 3s 自动重试一次，手动/测试不重试 |
 | v1.0.x | 单文件 Python 版（`http.server` + 调度线程），包 76 KB |
 | v2.0.0 | 重写成 Go（用户要求），五文件结构，包 4.9 MB；修掉空数组 null、推送竞态 |
 | v2.1.0 | 多接收设备（`recipients` 列表 + 每设备测试 + 被引用时禁止删除 + 旧配置自动迁移） |
@@ -471,7 +476,7 @@ node --check fpk/app/www/app.js
 | v2.4.0 | 紧急通知可调音量（`volume` 1–10，仅 critical） |
 | v2.5.0 | 每月周期、已终止分组、单次改名置顶、通知类型横排缩小、必填星号、拾取按钮加宽、红色图标、音量改为弹出滑杆、任务名自动命名 |
 
-每次发版的资产都在 GitHub Releases，4.9–5.1 MB 之间浮动属于正常。
+每次发版的资产都在 GitHub Releases，4.9–5.2 MB 之间浮动属于正常。
 
 ---
 

@@ -1,5 +1,5 @@
 appname               = barkpush
-version               = 2.5.9
+version               = 2.5.10
 display_name          = Bark 定时推送
 desc                  = 用图形界面填写 Bark 服务器地址与设备 Key，设定推送时间、推送内容和通知类型，到点自动推送到手机。
 platform              = all
@@ -12,4 +12,4 @@ service_port          = ${wizard_port}
 os_min_version        = 1.2.1200
 ctl_stop              = true
 disable_authorization_path = true
-changelog             = 2.5.1 手机端与飞牛 App 内嵌浏览器整体适配：窄屏改单列、按钮加大、输入框 16px 防放大、弹窗改底部面板、去掉遮罩模糊并加渲染缓存；单次卡片去掉重复的「下次」行。
+changelog             = 2.5.10 定时推送失败后自动重试一次；推送超时提到 30 秒（高于 Bark 服务端 20 秒上限），失败记录改为显示服务端真实报错。
